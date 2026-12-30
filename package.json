@@ -1,0 +1,44 @@
+{
+  "name": "aether-strike-ar",
+  "version": "1.0.0",
+  "description": "Multiplayer & Solo WebAR Shooter with Live Person Tracking, Aliens, and Energy Power Battles",
+  "type": "module",
+  "main": "server/index.mjs",
+  "scripts": {
+    "dev": "node server/index.mjs",
+    "build": "tsc --noEmit && vite build",
+    "deploy": "vercel --prod",
+    "typecheck": "tsc --noEmit",
+    "start": "node server/index.mjs --prod",
+    "allow-lan": "powershell -NoProfile -Command \"Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command Remove-NetFirewallRule -DisplayName AetherStrikeAR -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName AetherStrikeAR -Direction Inbound -Protocol TCP -LocalPort 3000-3025,3443-3468 -Action Allow -Profile Any'\"",
+    "test": "node server/test-rooms.mjs",
+    "test:e2e": "node server/smoke-e2e.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "express": "^5.3.0",
+    "lucide-react": "^1.97.0",
+    "peerjs": "^1.5.5",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "selfsigned": "^5.5.0",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vercel": "^69.11.1",
+    "vite": "^8.4.6"
+  }
+}
