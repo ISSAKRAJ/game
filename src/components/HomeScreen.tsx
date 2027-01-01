@@ -82,8 +82,8 @@ export function HomeScreen({
   const colorKeys = Object.keys(PLAYER_PALETTE) as PlayerColorKey[];
 
   return (
-    <div className="tactical-bg tactical-grid-overlay scroll-y" style={{ width: '100%', height: '100%', padding: '20px 16px 36px' }}>
-      <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="tactical-bg tactical-grid-overlay page-scroll-shell scroll-y">
+      <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {/* Header Bar */}
         <header
           className="glass-panel"
@@ -321,8 +321,8 @@ export function HomeScreen({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
-            gap: 18,
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))',
+            gap: 16,
           }}
         >
           {/* SOLO ALIEN INVASION AR */}

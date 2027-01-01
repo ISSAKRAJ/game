@@ -30,8 +30,8 @@ export function MatchSummary({
   const isHost = room?.hostId === myPlayerId;
 
   return (
-    <div className="tactical-bg tactical-grid-overlay scroll-y" style={{ width: '100%', height: '100%', padding: '24px 16px' }}>
-      <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="tactical-bg tactical-grid-overlay page-scroll-shell scroll-y">
+      <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="glass-panel chamfer-card" style={{ padding: '26px 24px', textAlign: 'center' }}>
           <Trophy size={38} color="#ffb800" style={{ marginBottom: 10 }} />
           <div className="font-display" style={{ fontSize: '0.78rem', color: '#00f0ff', letterSpacing: '0.16em' }}>

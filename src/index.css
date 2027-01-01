@@ -197,13 +197,13 @@ body,
   z-index: 20;
   pointer-events: none;
   display: grid;
-  grid-template-rows: 58px 1fr 86px;
-  grid-template-columns: 162px 1fr 168px;
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: 152px 1fr 164px;
   grid-template-areas:
     'top top top'
     'left center right'
     'bottom bottom bottom';
-  padding: 8px 12px;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   gap: 8px;
 }
 
@@ -337,8 +337,41 @@ body,
   grid-area: bottom;
   display: grid;
   grid-template-columns: auto 1fr auto;
+  grid-template-areas: 'bleft bcenter bright';
   align-items: end;
   gap: 12px;
+}
+
+.hud-bottom-left {
+  grid-area: bleft;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.hud-bottom-center {
+  grid-area: bcenter;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hud-bottom-right {
+  grid-area: bright;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.page-scroll-shell {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Ordered 5-Slot Weapon Dock flush at bottom center */
@@ -442,16 +475,17 @@ body,
   backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  overflow-y: auto;
 }
 
 .gacha-shell {
-  width: min(940px, 96vw);
-  max-height: min(690px, 92vh);
+  width: min(940px, 100%);
+  max-height: calc(100dvh - 20px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: 10px;
+  padding: 14px 16px;
 }
 
 .gacha-header {
@@ -488,7 +522,7 @@ body,
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 9px 12px;
+  padding: 9px 10px;
   background: rgba(7, 13, 24, 0.75);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: var(--text-muted);
@@ -510,7 +544,7 @@ body,
   justify-content: space-between;
   align-items: center;
   gap: 14px;
-  padding: 16px 18px;
+  padding: 14px 16px;
   background:
     radial-gradient(circle at 85% 50%, rgba(255, 46, 99, 0.24), transparent 55%),
     linear-gradient(120deg, rgba(8, 16, 30, 0.94), rgba(22, 12, 22, 0.92));
@@ -520,6 +554,7 @@ body,
 .gacha-core {
   width: 160px;
   height: 82px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: 1px solid rgba(255, 184, 0, 0.4);
@@ -532,7 +567,7 @@ body,
 }
 
 .gacha-reveal-box {
-  padding: 28px;
+  padding: 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -552,7 +587,7 @@ body,
 
 .gacha-results-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 8px;
 }
 
@@ -563,13 +598,13 @@ body,
   gap: 6px;
   padding: 9px;
   border: 1.5px solid #00f0ff;
-  min-height: 118px;
+  min-height: 112px;
   animation: cardPop 0.26s ease both;
 }
 
 .arsenal-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 0.95fr) minmax(260px, 1.35fr);
+  grid-template-columns: minmax(210px, 0.95fr) minmax(250px, 1.35fr);
   gap: 12px;
 }
 
@@ -580,6 +615,13 @@ body,
   padding: 14px;
   background: rgba(6, 12, 22, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sector-map-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, auto) 1fr;
+  gap: 16px;
+  align-items: center;
 }
 
 @keyframes pulseAmber {
@@ -616,38 +658,293 @@ body,
 
 .scroll-y {
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
   scrollbar-color: rgba(0, 240, 255, 0.3) transparent;
 }
 
-@media (max-width: 760px) {
-  .ar-ui-grid {
-    grid-template-columns: 118px 1fr 122px;
-    grid-template-rows: 56px 1fr 82px;
-    padding: 6px;
-  }
-  .hud-top-left {
-    width: 146px;
-    padding: 5px 8px;
-  }
+/* ============================================================
+   RESPONSIVE: COMPACT TABLET (<= 900px)
+   ============================================================ */
+@media (max-width: 900px) {
   .hud-rail-label {
     display: none;
   }
-  .hud-left-rail {
-    width: 108px;
-  }
-  .hud-radar-hitbox,
-  .hud-hostile-list {
-    width: 104px;
-  }
-  .hud-radar-hitbox {
-    height: 104px;
+  .hud-top-left {
+    width: 170px;
   }
   .hud-weapon-dock {
-    grid-template-columns: repeat(5, minmax(38px, 52px));
-    gap: 3px;
+    grid-template-columns: repeat(5, minmax(52px, 68px));
   }
+}
+
+/* ============================================================
+   RESPONSIVE: MOBILE PORTRAIT (<= 680px wide)
+   2-Row Top Bar + Compact Left/Right Rails + 2-Row Bottom Thumb Rig
+   ============================================================ */
+@media (max-width: 680px) {
+  .ar-ui-grid {
+    grid-template-columns: 100px 1fr 106px;
+    grid-template-rows: auto 1fr auto;
+    gap: 5px;
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+
+  .hud-top-bar {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      'tleft tcenter'
+      'tright tright';
+    gap: 5px;
+  }
+
+  .hud-top-left {
+    grid-area: tleft;
+    width: 100%;
+    min-width: 0;
+    padding: 5px 8px;
+  }
+
+  .hud-top-center {
+    grid-area: tcenter;
+    padding: 5px 10px;
+    gap: 9px;
+  }
+
+  .hud-top-right {
+    grid-area: tright;
+    justify-self: stretch;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  .hud-rail-btn {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 4px;
+    font-size: 0.6rem;
+  }
+
+  .hud-left-rail {
+    width: 96px;
+    gap: 4px;
+  }
+
+  .hud-radar-hitbox {
+    width: 92px;
+    height: 92px;
+  }
+
+  .hud-radar-caption {
+    width: 92px;
+    font-size: 0.48rem;
+    padding: 2px 3px;
+  }
+
+  .hud-hostile-list {
+    width: 92px;
+  }
+
+  .hud-hostile-row {
+    padding: 3px 4px;
+    font-size: 0.56rem;
+  }
+
+  .hud-hostile-row:nth-child(n+4) {
+    display: none;
+  }
+
+  .hud-weapon-card {
+    padding: 5px 6px;
+  }
+
+  .hud-bottom-bar {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      'bcenter bcenter'
+      'bleft bright';
+    gap: 6px;
+    align-items: end;
+  }
+
+  .hud-bottom-center {
+    width: 100%;
+  }
+
+  .hud-weapon-dock {
+    width: 100%;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .weapon-slot-btn {
+    padding: 5px 2px;
+    min-height: 36px;
+    overflow: hidden;
+  }
+
+  .weapon-slot-btn .font-display {
+    font-size: 0.48rem !important;
+  }
+
+  .hud-bottom-left {
+    justify-self: start;
+    gap: 8px;
+  }
+
+  .hud-bottom-right {
+    justify-self: end;
+    gap: 8px;
+  }
+
+  .combat-pad-fire {
+    width: 64px;
+    height: 64px;
+  }
+
+  .combat-pad-orb {
+    width: 54px;
+    height: 54px;
+  }
+
+  .combat-pad-shield {
+    width: 56px;
+    height: 56px;
+  }
+
+  .combat-pad-emp {
+    width: 48px;
+    height: 48px;
+  }
+
+  /* Modals fit cleanly on 360px-430px portrait phones */
+  .gacha-shell {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .gacha-tab {
+    font-size: 0.62rem;
+    padding: 8px 6px;
+  }
+
+  .gacha-banner {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .gacha-core {
+    width: 100%;
+    height: 60px;
+  }
+
+  .gacha-results-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .arsenal-grid {
     grid-template-columns: 1fr;
+  }
+
+  .sector-map-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================
+   RESPONSIVE: MOBILE LANDSCAPE (e.g. 667x375, 844x390 phone held sideways)
+   Compact perimeter rails leaving maximum horizontal sightline!
+   ============================================================ */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ar-ui-grid {
+    grid-template-columns: 104px 1fr 122px;
+    grid-template-rows: auto 1fr auto;
+    gap: 4px;
+    padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .hud-top-left {
+    width: 158px;
+    padding: 4px 8px;
+  }
+
+  .hud-top-center {
+    padding: 4px 10px;
+    gap: 10px;
+  }
+
+  .hud-rail-label {
+    display: none;
+  }
+
+  .hud-rail-btn {
+    padding: 5px 6px;
+  }
+
+  .hud-left-rail {
+    width: 94px;
+    gap: 3px;
+  }
+
+  .hud-radar-hitbox {
+    width: 88px;
+    height: 88px;
+  }
+
+  .hud-radar-caption {
+    width: 88px;
+    font-size: 0.48rem;
+    padding: 1px 4px;
+  }
+
+  .hud-hostile-list {
+    width: 88px;
+  }
+
+  .hud-hostile-row {
+    padding: 2px 4px;
+    font-size: 0.56rem;
+  }
+
+  .hud-hostile-row:nth-child(n+3) {
+    display: none;
+  }
+
+  .hud-weapon-dock {
+    grid-template-columns: repeat(5, minmax(46px, 66px));
+    gap: 4px;
+  }
+
+  .weapon-slot-btn {
+    padding: 4px 3px;
+  }
+
+  .combat-pad-fire {
+    width: 58px;
+    height: 58px;
+  }
+
+  .combat-pad-orb {
+    width: 48px;
+    height: 48px;
+  }
+
+  .combat-pad-shield {
+    width: 52px;
+    height: 52px;
+  }
+
+  .combat-pad-emp {
+    width: 44px;
+    height: 44px;
+  }
+
+  .gacha-shell {
+    max-height: calc(100dvh - 12px);
+    padding: 10px 12px;
   }
 }
