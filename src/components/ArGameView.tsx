@@ -587,11 +587,11 @@ export function ArGameView({
     };
 
     const handleResize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = window.visualViewport?.width || window.innerWidth;
+      const h = window.visualViewport?.height || window.innerHeight;
       engine.resize(w, h);
       hud.resize(w, h);
-      measureRadar();
+      window.setTimeout(measureRadar, 60);
       if (!aimRef.current.hasPointer) {
         aimRef.current.x = w / 2;
         aimRef.current.y = h / 2;
@@ -599,6 +599,8 @@ export function ArGameView({
     };
     handleResize();
     window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
 
     engine.setCallbacks({
       onAlienDamaged: (_alien, dmg, isCrit, blocked, sx, sy, isSplash) => {
@@ -900,6 +902,8 @@ export function ArGameView({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
       if (soloRef.current.nextWaveTimeout) clearTimeout(soloRef.current.nextWaveTimeout);
       soundEngine.stopEnergyCharge();
       engine.dispose();
@@ -1455,7 +1459,7 @@ export function ArGameView({
 
         {/* 5. BOTTOM EDGE BAR: Left Controls | Ordered 5-Slot Weapon Dock | Right Fire Controls */}
         <footer className="hud-bottom-bar">
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
+          <div className="hud-bottom-left">
             <button
               type="button"
               className={`combat-pad-btn combat-pad-shield ${shieldActiveUi ? 'active' : ''}`}
@@ -1466,8 +1470,8 @@ export function ArGameView({
               }}
             >
               <Shield size={20} color={shieldActiveUi ? '#ffffff' : '#00f0ff'} />
-              <span className="font-display" style={{ fontSize: '0.52rem', fontWeight: 700 }}>
-                {shieldActiveUi ? 'ON' : 'SHIELD [Q]'}
+              <span className="font-display" style={{ fontSize: '0.5rem', fontWeight: 700 }}>
+                {shieldActiveUi ? 'ON' : 'SHIELD'}
               </span>
             </button>
             <button
@@ -1480,14 +1484,14 @@ export function ArGameView({
               }}
               style={{ opacity: ultCharge >= 100 ? 1 : 0.55 }}
             >
-              <Zap size={18} color="#ffb800" />
-              <span className="font-display" style={{ fontSize: '0.52rem', fontWeight: 700 }}>
-                {ultCharge >= 100 ? 'EMP [F]' : `${Math.round(ultCharge)}%`}
+              <Zap size={17} color="#ffb800" />
+              <span className="font-display" style={{ fontSize: '0.5rem', fontWeight: 700 }}>
+                {ultCharge >= 100 ? 'EMP' : `${Math.round(ultCharge)}%`}
               </span>
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+          <div className="hud-bottom-center">
             {mode === 'pvp' && detectedTrackInfo.length > 0 && (
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
                 {detectedTrackInfo.map((info) => (
@@ -1535,7 +1539,7 @@ export function ArGameView({
                         <Lock size={8} color="#8b9bb4" />
                       )}
                     </div>
-                    <div className="font-display" style={{ fontSize: '0.58rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                    <div className="font-display" style={{ fontSize: '0.55rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
                       {spec.shortName}
                     </div>
                   </button>
@@ -1544,13 +1548,16 @@ export function ArGameView({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
+          <div className="hud-bottom-right">
             <button
               type="button"
               className="combat-pad-btn combat-pad-orb"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 soundEngine.unlock();
+                if (e.pointerType !== 'mouse') {
+                  aimRef.current = { x: window.innerWidth / 2, y: window.innerHeight / 2, hasPointer: false };
+                }
                 beginEnergyCharge();
               }}
               onPointerUp={(e) => {
@@ -1562,9 +1569,9 @@ export function ArGameView({
               }}
               style={{ opacity: energyCooldownFrac > 0 ? 0.52 : 1 }}
             >
-              <Sparkles size={19} color="#7df9ff" />
-              <span className="font-display" style={{ fontSize: '0.52rem', fontWeight: 700 }}>
-                {chargePct > 0 ? `${chargePct}%` : 'ORB [E]'}
+              <Sparkles size={18} color="#7df9ff" />
+              <span className="font-display" style={{ fontSize: '0.5rem', fontWeight: 700 }}>
+                {chargePct > 0 ? `${chargePct}%` : 'ORB'}
               </span>
             </button>
             <button
@@ -1573,6 +1580,9 @@ export function ArGameView({
               onPointerDown={(e) => {
                 e.stopPropagation();
                 soundEngine.unlock();
+                if (e.pointerType !== 'mouse') {
+                  aimRef.current = { x: window.innerWidth / 2, y: window.innerHeight / 2, hasPointer: false };
+                }
                 firingHeldRef.current = true;
                 fireBlaster();
               }}
@@ -1584,8 +1594,8 @@ export function ArGameView({
                 firingHeldRef.current = false;
               }}
             >
-              <Flame size={24} color="#ff4d6d" />
-              <span className="font-display" style={{ fontSize: '0.58rem', fontWeight: 800 }}>
+              <Flame size={22} color="#ff4d6d" />
+              <span className="font-display" style={{ fontSize: '0.56rem', fontWeight: 800 }}>
                 FIRE
               </span>
             </button>

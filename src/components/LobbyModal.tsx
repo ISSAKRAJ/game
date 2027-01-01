@@ -138,8 +138,8 @@ export function LobbyModal({
   const canStart = isHost && room.players.length >= 2;
 
   return (
-    <div className="tactical-bg tactical-grid-overlay scroll-y" style={{ width: '100%', height: '100%', padding: '20px 16px 36px' }}>
-      <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="tactical-bg tactical-grid-overlay page-scroll-shell scroll-y">
+      <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Top Header */}
         <div
           className="glass-panel"
@@ -193,8 +193,8 @@ export function LobbyModal({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-            gap: 16,
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 270px), 1fr))',
+            gap: 14,
           }}
         >
           {/* Squad Roster */}

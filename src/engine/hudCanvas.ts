@@ -236,6 +236,13 @@ export class TacticalHudCanvas {
     const placedPlates: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
     const sortedTargets = [...targets].sort((a, b) => a.box.y - b.box.y);
 
+    const isPortrait = width < 680;
+    const isShortLandscape = height < 500 && width > height;
+    const safeLeft = isPortrait ? 10 : isShortLandscape ? 112 : 164;
+    const safeRight = isPortrait ? 10 : isShortLandscape ? 128 : 176;
+    const safeTop = isPortrait ? 108 : isShortLandscape ? 54 : 74;
+    const safeBot = isPortrait ? 138 : isShortLandscape ? 82 : 108;
+
     for (const t of sortedTargets) {
       const isAimed =
         aimX >= t.box.x - 16 &&
@@ -244,16 +251,18 @@ export class TacticalHudCanvas {
         aimY <= t.box.y + t.box.height + 16;
       if (isAimed) lockedTarget = t;
 
-      const barW = Math.max(114, Math.min(168, t.box.width * 0.96));
-      const barX = Math.max(166, Math.min(width - 178 - barW, t.box.x + t.box.width / 2 - barW / 2));
-      let barY = Math.max(76, Math.min(height - 110, t.box.y - 20));
+      const maxBarW = Math.min(168, Math.max(92, width - safeLeft - safeRight - 16));
+      const barW = Math.max(Math.min(114, maxBarW), Math.min(maxBarW, t.box.width * 0.96));
+      const maxBarX = Math.max(safeLeft, width - safeRight - barW);
+      const barX = Math.max(safeLeft, Math.min(maxBarX, t.box.x + t.box.width / 2 - barW / 2));
+      let barY = Math.max(safeTop, Math.min(height - safeBot, t.box.y - 20));
 
       // Vertical de-overlap nudging
       for (const prev of placedPlates) {
         const horizOverlap = barX < prev.x2 + 6 && barX + barW > prev.x1 - 6;
         const vertOverlap = Math.abs(barY - prev.y1) < 28;
         if (horizOverlap && vertOverlap) {
-          barY = Math.max(76, prev.y1 - 30);
+          barY = Math.max(safeTop, prev.y1 - 30);
         }
       }
       placedPlates.push({ x1: barX, x2: barX + barW, y1: barY, y2: barY + 26 });
@@ -290,17 +299,22 @@ export class TacticalHudCanvas {
       ctx.save();
       ctx.fillStyle = `rgba(255, 46, 99, ${0.22 * pulse})`;
       ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = 'rgba(18, 6, 12, 0.86)';
-      ctx.strokeStyle = 'rgba(255, 46, 99, 0.78)';
+      ctx.fillStyle = 'rgba(18, 6, 12, 0.88)';
+      ctx.strokeStyle = 'rgba(255, 46, 99, 0.8)';
       ctx.lineWidth = 1.5;
-      const bw = 390;
+      const bw = Math.min(390, width - 24);
       const bx = (width - bw) / 2;
-      ctx.fillRect(bx, 68, bw, 28);
-      ctx.strokeRect(bx, 68, bw, 28);
-      ctx.font = '800 11px Orbitron, sans-serif';
+      const by = isPortrait ? 104 : isShortLandscape ? 50 : 66;
+      ctx.fillRect(bx, by, bw, 26);
+      ctx.strokeRect(bx, by, bw, 26);
+      ctx.font = `800 ${width < 420 ? 9 : 11}px Orbitron, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffd5df';
-      ctx.fillText('INCOMING PLASMA ORB — SHIELD [Q] OR SHOOT IT', width / 2, 86);
+      ctx.fillText(
+        width < 420 ? 'INCOMING ORB — SHIELD [Q]' : 'INCOMING PLASMA ORB — SHIELD [Q] OR SHOOT IT',
+        width / 2,
+        by + 17
+      );
       ctx.restore();
     }
 
@@ -586,13 +600,15 @@ export class TacticalHudCanvas {
     h: number,
     entities: ProjectedEntityHud[]
   ) {
-    const padX = Math.max(168, w * 0.145);
-    const safeTop = 82;
-    const safeBot = h - 104;
+    const isPortrait = w < 680;
+    const isShortLandscape = h < 500 && w > h;
+    const padX = isPortrait ? 22 : isShortLandscape ? 116 : Math.max(168, w * 0.145);
+    const safeTop = isPortrait ? 124 : isShortLandscape ? 60 : 82;
+    const safeBot = isPortrait ? h - 148 : isShortLandscape ? h - 84 : h - 104;
     const cx = w / 2;
     const cy = (safeTop + safeBot) / 2;
-    const rx = Math.max(120, w / 2 - padX);
-    const ry = Math.max(100, (safeBot - safeTop) / 2 - 14);
+    const rx = Math.max(88, w / 2 - padX);
+    const ry = Math.max(80, (safeBot - safeTop) / 2 - 14);
 
     for (const ent of entities) {
       if (ent.visible) continue;
@@ -636,7 +652,7 @@ export class TacticalHudCanvas {
     const { x, y, size } = rect;
     const cx = x + size / 2;
     const cy = y + size / 2;
-    const r = size / 2 - 11;
+    const r = size / 2 - (size < 105 ? 9 : 11);
     const maxRange = 18;
 
     ctx.save();

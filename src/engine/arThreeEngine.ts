@@ -285,6 +285,7 @@ export class ArThreeEngine {
   private focusTargetPitch = 0;
   private screenShake = 0;
   private paused = false;
+  private isPortrait = false;
   private arSmoothFactor = 12.0; // adaptive 360° tracking responsiveness
 
   // 3D Ambient parallax dust field
@@ -1040,8 +1041,29 @@ export class ArThreeEngine {
   resize(width: number, height: number) {
     if (width <= 0 || height <= 0) return;
     this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.isPortrait = aspect < 0.85;
+    this.camera.aspect = aspect;
+    // Widen vertical FOV smoothly on portrait phones so horizontal sightline stays wide!
+    const targetFov = this.isPortrait
+      ? THREE.MathUtils.clamp(62 + (0.95 - aspect) * 44, 62, 86)
+      : height < 500 && width > height
+        ? 58
+        : 62;
+    this.camera.fov = targetFov;
     this.camera.updateProjectionMatrix();
+
+    // Keep the full 3D weapon clearly framed inside narrow portrait screens
+    if (this.isPortrait) {
+      this.weaponAnchor.position.set(-0.12, -0.05, -0.06);
+      this.weaponAnchor.scale.setScalar(0.76);
+    } else if (height < 500 && width > height) {
+      this.weaponAnchor.position.set(-0.02, 0.02, 0.0);
+      this.weaponAnchor.scale.setScalar(0.86);
+    } else {
+      this.weaponAnchor.position.set(0, 0, 0);
+      this.weaponAnchor.scale.setScalar(1.0);
+    }
   }
 
   /**
@@ -1179,9 +1201,12 @@ export class ArThreeEngine {
     }
 
     // 2. Stalkers on symmetric mid-echelon flanks
+    const yawSpread = this.isPortrait ? 0.62 : 1.0;
     for (let i = 0; i < stalkerCount; i++) {
       const frac = stalkerCount === 1 ? 0 : i / (stalkerCount - 1) - 0.5;
-      const yaw = frac * 1.15 + (stalkerCount % 2 === 0 && i >= stalkerCount / 2 ? 0.12 : -0.12);
+      const yaw =
+        (frac * 1.15 + (stalkerCount % 2 === 0 && i >= stalkerCount / 2 ? 0.12 : -0.12)) *
+        yawSpread;
       this.spawnAlien('xenon_stalker', wave, {
         yaw: THREE.MathUtils.clamp(yaw, -0.78, 0.78),
         pitch: 0.08 + (i % 2) * 0.06,
@@ -1194,7 +1219,7 @@ export class ArThreeEngine {
     // 3. Drones evenly fanned across the clear upper/outer crescent arc
     for (let i = 0; i < droneCount; i++) {
       const frac = droneCount === 1 ? 0 : i / (droneCount - 1) - 0.5;
-      const yaw = frac * 1.48;
+      const yaw = frac * 1.48 * yawSpread;
       const archPitch = 0.14 + (1 - Math.abs(frac) * 1.6) * 0.11;
       this.spawnAlien('wraith_drone', wave, {
         yaw,

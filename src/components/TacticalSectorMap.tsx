@@ -48,46 +48,51 @@ export function TacticalSectorMap({
         className="glass-panel chamfer-card"
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 'min(660px, 94vw)',
-          padding: '18px 20px',
+          width: 'min(660px, 100%)',
+          maxHeight: 'calc(100dvh - 20px)',
+          overflowY: 'auto',
+          padding: '14px 16px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 14,
+          gap: 12,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Radar size={18} color="#00f0ff" />
-            <div>
-              <div className="font-display" style={{ fontSize: '0.92rem', fontWeight: 800, letterSpacing: '0.1em' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Radar size={18} color="#00f0ff" style={{ flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div className="font-display" style={{ fontSize: '0.86rem', fontWeight: 800, letterSpacing: '0.08em' }}>
                 LIVE 360° SECTOR TRACKER
               </div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                Click any alien blip or row to smoothly lock your AR view onto it
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                Tap any alien blip or row to smoothly face it
               </div>
             </div>
           </div>
           <button
             type="button"
             className="btn-tactical btn-ghost"
-            style={{ padding: '6px 10px' }}
+            style={{ padding: '6px 10px', flexShrink: 0 }}
             onClick={onClose}
           >
             <X size={15} />
           </button>
         </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-            gap: 16,
-            alignItems: 'center',
-          }}
-        >
+        <div className="sector-map-grid">
           {/* Overhead live SVG radar */}
           <div style={{ display: 'grid', placeItems: 'center' }}>
-            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ background: 'rgba(4,9,18,0.88)', borderRadius: 12, border: '1px solid rgba(0,240,255,0.32)' }}>
+            <svg
+              viewBox={`0 0 ${size} ${size}`}
+              style={{
+                width: '100%',
+                maxWidth: 260,
+                height: 'auto',
+                background: 'rgba(4,9,18,0.88)',
+                borderRadius: 12,
+                border: '1px solid rgba(0,240,255,0.32)',
+              }}
+            >
               {/* Range rings */}
               {[6, 12, 18].map((dist) => {
                 const rr = (dist / maxRange) * r;
