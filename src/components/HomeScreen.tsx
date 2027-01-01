@@ -8,8 +8,19 @@ import {
   Zap,
   Smartphone,
   ChevronRight,
+  PackageOpen,
+  Coins,
+  Gem,
 } from 'lucide-react';
 import { PLAYER_PALETTE, type PlayerColorKey } from '../../shared/protocol';
+import {
+  RARITY_META,
+  SKIN_CATALOG,
+  WEAPON_CATALOG,
+  WEAPON_ORDER,
+  type GachaProfile,
+} from '../game/arsenal';
+import { WeaponSilhouetteSvg } from './GachaModal';
 
 export interface ServerNetworkInfo {
   httpPort: number;
@@ -24,6 +35,8 @@ interface HomeScreenProps {
   playerName: string;
   playerColor: PlayerColorKey;
   initialRoomCode: string;
+  gachaProfile: GachaProfile;
+  onOpenGacha: (tab: 'drops' | 'arsenal') => void;
   onNameChange: (name: string) => void;
   onColorChange: (color: PlayerColorKey) => void;
   onStartSolo: () => void;
@@ -37,6 +50,8 @@ export function HomeScreen({
   playerName,
   playerColor,
   initialRoomCode,
+  gachaProfile,
+  onOpenGacha,
   onNameChange,
   onColorChange,
   onStartSolo,
@@ -231,6 +246,77 @@ export function HomeScreen({
           </div>
         </section>
 
+        {/* Gacha Supply Drops & Weapon Armory Strip */}
+        {(() => {
+          const eqW = WEAPON_CATALOG[gachaProfile.equippedWeapon];
+          const eqSkin = SKIN_CATALOG[gachaProfile.equippedSkins[gachaProfile.equippedWeapon] || 'obsidian'];
+          const eqMeta = RARITY_META[eqW.baseRarity];
+          const eqLv = gachaProfile.weaponLevels[gachaProfile.equippedWeapon] || 1;
+          return (
+            <section
+              className="glass-panel chamfer-card"
+              style={{
+                padding: '15px 20px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 14,
+                borderColor: 'rgba(255, 184, 0, 0.35)',
+                background:
+                  'linear-gradient(120deg, rgba(14, 18, 28, 0.9), rgba(24, 17, 10, 0.86))',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+                <div style={{ padding: '6px 10px', background: 'rgba(4,8,16,0.78)', border: `1px solid ${eqMeta.hex}` }}>
+                  <WeaponSilhouetteSvg
+                    weaponId={eqW.id}
+                    color={eqSkin.id === 'obsidian' ? eqW.tracerColor : eqSkin.accentHex}
+                    width={108}
+                    height={32}
+                  />
+                </div>
+                <div>
+                  <div className="font-display" style={{ fontSize: '0.64rem', color: eqMeta.hex, letterSpacing: '0.1em' }}>
+                    EQUIPPED // {eqMeta.label} • LV.{eqLv}
+                  </div>
+                  <div className="font-display" style={{ fontSize: '1rem', fontWeight: 800 }}>
+                    {eqW.name}
+                  </div>
+                  <div style={{ display: 'flex', gap: 12, marginTop: 3, fontSize: '0.78rem', color: '#c4d6eb' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#ffb800', fontWeight: 700 }}>
+                      <Coins size={13} /> {gachaProfile.credits} CR
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#19ff8c', fontWeight: 700 }}>
+                      <Gem size={13} /> {gachaProfile.shards} SHARDS
+                    </span>
+                    <span>
+                      WEAPONS: <strong>{gachaProfile.unlockedWeapons.length}/{WEAPON_ORDER.length}</strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-tactical btn-amber"
+                  onClick={() => onOpenGacha('drops')}
+                >
+                  <PackageOpen size={15} /> SUPPLY DROPS
+                </button>
+                <button
+                  type="button"
+                  className="btn-tactical btn-ghost"
+                  onClick={() => onOpenGacha('arsenal')}
+                >
+                  ARMORY & SKINS
+                </button>
+              </div>
+            </section>
+          );
+        })()}
+
         {/* Two Core Combat Modes */}
         <div
           style={{
@@ -272,9 +358,9 @@ export function HomeScreen({
                 ALIEN INVASION AR
               </h2>
               <p style={{ color: 'var(--text-muted)', fontSize: '0.96rem', lineHeight: 1.45 }}>
-                Open your live camera and engage hostile 3D biomech aliens in 360° mixed reality.
-                Wield your tactical Rail-Carbine, charge swirling Plasma Energy Orbs, and raise your
-                hexagonal Aegis Shield to deflect incoming fire.
+                Engage ordered waves of 3D biomech aliens in silky-smooth 360° AR tracking.
+                Switch between 5 Gacha weapons with full gun kinematics, monitor every hostile on
+                the live Sector Radar, and earn Aether Credits for mythic drops.
               </p>
 
               <ul
@@ -287,9 +373,9 @@ export function HomeScreen({
                   color: '#c8d8ee',
                 }}
               >
-                <li>• 3D Wraith Drones, Xenon Vanguards & Apex Leviathan Bosses</li>
-                <li>• 360° Gyroscope + Mouse/Touch AR Aiming & Tactical Radar</li>
-                <li>• Live Battle Video Recording directly from AR Visor</li>
+                <li>• 5 Articulated 3D Weapons + Gacha Skins & LV.5 Upgrades</li>
+                <li>• Smooth 360° Quaternion Tracking + Live Alien Motion Radar [M]</li>
+                <li>• Ordered Perimeter HUD — Unobstructed Center Enemy View</li>
               </ul>
             </div>
 

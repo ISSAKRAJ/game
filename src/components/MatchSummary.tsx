@@ -1,4 +1,4 @@
-import { Download, Home, RotateCcw, Trophy } from 'lucide-react';
+import { Download, Home, PackageOpen, RotateCcw, Trophy } from 'lucide-react';
 import { PLAYER_PALETTE, type RoomState } from '../../shared/protocol';
 import type { SoloMatchResult } from './ArGameView';
 
@@ -8,6 +8,7 @@ interface MatchSummaryProps {
   room: RoomState | null;
   myPlayerId: string | null;
   recordedClipUrl: string | null;
+  onOpenGacha: () => void;
   onRematch: () => void;
   onReturnHome: () => void;
 }
@@ -18,6 +19,7 @@ export function MatchSummary({
   room,
   myPlayerId,
   recordedClipUrl,
+  onOpenGacha,
   onRematch,
   onReturnHome,
 }: MatchSummaryProps) {
@@ -50,25 +52,27 @@ export function MatchSummary({
                 style={{
                   marginTop: 20,
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
                   gap: 12,
                 }}
               >
                 {[
-                  ['ALIENS DESTROYED', soloResult.kills],
+                  ['ALIENS DESTROYED', soloResult.kills, '#00f0ff'],
                   [
                     'ACCURACY',
                     `${soloResult.shotsFired > 0 ? Math.round((soloResult.shotsHit / soloResult.shotsFired) * 100) : 0}%`,
+                    '#19ff8c',
                   ],
-                  ['ENERGY ORB HITS', soloResult.energyHits],
-                  ['DAMAGE BLOCKED', soloResult.damageBlocked],
-                ].map(([label, val]) => (
+                  ['CREDITS EARNED', `+${soloResult.creditsEarned}`, '#ffb800'],
+                  ['ENERGY ORB HITS', soloResult.energyHits, '#7df9ff'],
+                  ['DAMAGE BLOCKED', soloResult.damageBlocked, '#00e5ff'],
+                ].map(([label, val, col]) => (
                   <div
                     key={String(label)}
                     style={{ padding: '12px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(5,9,18,0.75)' }}
                   >
-                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{label}</div>
-                    <div className="font-display" style={{ fontSize: '1.35rem', fontWeight: 800, color: '#00f0ff', marginTop: 4 }}>
+                    <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{label}</div>
+                    <div className="font-display" style={{ fontSize: '1.3rem', fontWeight: 800, color: String(col), marginTop: 4 }}>
                       {val}
                     </div>
                   </div>
@@ -129,6 +133,10 @@ export function MatchSummary({
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
+          <button type="button" className="btn-tactical btn-amber" onClick={onOpenGacha}>
+            <PackageOpen size={16} /> OPEN SUPPLY DROPS
+          </button>
+
           {recordedClipUrl && (
             <a
               href={recordedClipUrl}

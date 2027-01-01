@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Coins,
   Compass,
   Crosshair,
   Download,
   Flame,
+  Lock,
   LogOut,
+  PackageOpen,
+  Radar,
   Radio,
   Shield,
   Sparkles,
@@ -23,10 +27,28 @@ import {
   type WeaponKind,
 } from '../../shared/protocol';
 import { soundEngine } from '../audio/soundEngine';
-import { ArThreeEngine } from '../engine/arThreeEngine';
-import { TacticalHudCanvas, type TargetBoxMeta } from '../engine/hudCanvas';
+import {
+  ArThreeEngine,
+  type ProjectedEntityHud,
+  type RadarIncomingBlip,
+} from '../engine/arThreeEngine';
+import { TacticalHudCanvas, type HudRect, type TargetBoxMeta } from '../engine/hudCanvas';
+import {
+  RARITY_META,
+  SKIN_CATALOG,
+  WEAPON_CATALOG,
+  WEAPON_ORDER,
+  computeEffectiveCoolRate,
+  computeEffectiveDamage,
+  saveGachaProfile,
+  type GachaProfile,
+  type SkinId,
+  type WeaponId,
+} from '../game/arsenal';
 import { startCameraStream, stopCameraStream, type CameraFacing } from '../vision/cameraManager';
 import { PersonDetectorService, type TrackedPerson } from '../vision/personDetector';
+import { GachaModal } from './GachaModal';
+import { TacticalSectorMap } from './TacticalSectorMap';
 
 export interface SoloMatchResult {
   waveReached: number;
@@ -36,6 +58,7 @@ export interface SoloMatchResult {
   shotsHit: number;
   energyHits: number;
   damageBlocked: number;
+  creditsEarned: number;
   survivedSec: number;
 }
 
@@ -43,6 +66,8 @@ interface ArGameViewProps {
   mode: 'solo' | 'pvp';
   playerName: string;
   playerColor: PlayerColorKey;
+  gachaProfile: GachaProfile;
+  onUpdateGachaProfile: (next: GachaProfile) => void;
   room: RoomState | null;
   myPlayerId: string | null;
   latestHitEvent: HitEventPayload | null;
@@ -66,6 +91,8 @@ export function ArGameView({
   mode,
   playerName,
   playerColor,
+  gachaProfile,
+  onUpdateGachaProfile,
   room,
   myPlayerId,
   latestHitEvent,
@@ -80,15 +107,17 @@ export function ArGameView({
   onExit,
 }: ArGameViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const backdropCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const radarSlotRef = useRef<HTMLButtonElement | null>(null);
 
   const engineRef = useRef<ArThreeEngine | null>(null);
   const hudRef = useRef<TacticalHudCanvas | null>(null);
   const detectorRef = useRef<PersonDetectorService | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  // State for UI HUD bars
+  // Camera & System state
   const [facing, setFacing] = useState<CameraFacing>('environment');
   const [simCamera, setSimCamera] = useState(false);
   const [camNotice, setCamNotice] = useState<string | null>(null);
@@ -96,19 +125,31 @@ export function ArGameView({
   const [muted, setMuted] = useState(false);
   const [gyroNeedsPerm, setGyroNeedsPerm] = useState(false);
 
+  // Overlays (Armory Gacha & Live Expanded Sector Map)
+  const [showGacha, setShowGacha] = useState(false);
+  const [showMap, setShowMap] = useState(false);
+
   // Recording state
   const [isRec, setIsRec] = useState(false);
   const [recSec, setRecSec] = useState(0);
   const [clipUrl, setClipUrl] = useState<string | null>(null);
 
-  // Solo state mirrored for React HUD
+  // Solo HUD mirrored state
   const [soloWave, setSoloWave] = useState(1);
   const [soloHp, setSoloHp] = useState(150);
   const [soloMaxHp] = useState(150);
   const [soloShieldEnergy, setSoloShieldEnergy] = useState(100);
   const [soloUlt, setSoloUlt] = useState(0);
   const [soloScore, setSoloScore] = useState(0);
-  const [waveBanner, setWaveBanner] = useState<string | null>('WAVE 01 // RECON INCURSION');
+  const [soloHostilesCount, setSoloHostilesCount] = useState(0);
+  const [waveBanner, setWaveBanner] = useState<string | null>('WAVE 01 // FORMATION LOCKED');
+  const [heatPct, setHeatPct] = useState(0);
+  const [overheatedUi, setOverheatedUi] = useState(false);
+
+  // Live map snapshot mirrored ~12Hz for React Hostile Order List & Sector Map modal
+  const [liveEntities, setLiveEntities] = useState<ProjectedEntityHud[]>([]);
+  const [liveIncomingBlips, setLiveIncomingBlips] = useState<RadarIncomingBlip[]>([]);
+  const [liveCameraYaw, setLiveCameraYaw] = useState(0);
 
   // Shared combat controls state
   const [shieldActiveUi, setShieldActiveUi] = useState(false);
@@ -119,7 +160,16 @@ export function ArGameView({
   >([]);
   const [matchSecondsLeft, setMatchSecondsLeft] = useState(0);
 
-  // Mutable refs used inside 60fps loop
+  // Refs synced inside 60fps loop
+  const profileRef = useRef(gachaProfile);
+  profileRef.current = gachaProfile;
+  const onUpdateProfileRef = useRef(onUpdateGachaProfile);
+  onUpdateProfileRef.current = onUpdateGachaProfile;
+  const showGachaRef = useRef(showGacha);
+  showGachaRef.current = showGacha;
+  const showMapRef = useRef(showMap);
+  showMapRef.current = showMap;
+
   const aimRef = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2, hasPointer: false });
   const shieldActiveRef = useRef(false);
   const chargingRef = useRef<{ active: boolean; startedAt: number }>({ active: false, startedAt: 0 });
@@ -132,8 +182,9 @@ export function ArGameView({
   const incomingWarnUntilRef = useRef(0);
   const targetsRef = useRef<TargetBoxMeta[]>([]);
   const trackedPeopleRef = useRef<TrackedPerson[]>([]);
+  const keysHeldRef = useRef<Set<string>>(new Set());
+  const radarRectRef = useRef<HudRect>({ x: 12, y: 74, size: 136 });
 
-  // Solo simulation mutable ref
   const soloRef = useRef({
     hp: 150,
     maxHp: 150,
@@ -142,6 +193,7 @@ export function ArGameView({
     wave: 1,
     score: 0,
     kills: 0,
+    creditsEarned: 0,
     shotsFired: 0,
     shotsHit: 0,
     energyHits: 0,
@@ -152,7 +204,6 @@ export function ArGameView({
     ended: false,
   });
 
-  // Keep latest room & callback refs so 60fps loop mounts once per arena session
   const roomRef = useRef(room);
   roomRef.current = room;
   const myIdRef = useRef(myPlayerId);
@@ -169,8 +220,45 @@ export function ArGameView({
 
   const myPalette = PLAYER_PALETTE[playerColor] || PLAYER_PALETTE.cyan;
   const myPvpPlayer = room?.players.find((p) => p.id === myPlayerId) || null;
+  const activeWeaponId = gachaProfile.equippedWeapon;
+  const activeWeaponSpec = WEAPON_CATALOG[activeWeaponId];
+  const activeSkinId = gachaProfile.equippedSkins[activeWeaponId] || 'obsidian';
+  const activeSkinSpec = SKIN_CATALOG[activeSkinId] || SKIN_CATALOG.obsidian;
+  const activeWeaponLevel = gachaProfile.weaponLevels[activeWeaponId] || 1;
+  const activeWeaponDmg = computeEffectiveDamage(activeWeaponId, activeWeaponLevel, activeSkinId);
+  const activeAccentHex =
+    activeSkinId === 'obsidian' ? activeWeaponSpec.tracerColor : activeSkinSpec.accentHex;
 
-  // Initialize camera stream (and restart if camera flipped)
+  // Pause simulation while Armory Gacha or Sector Map modal is open in Solo mode
+  useEffect(() => {
+    engineRef.current?.setPaused(mode === 'solo' && (showGacha || showMap));
+  }, [mode, showGacha, showMap]);
+
+  const awardCredits = useCallback((amount: number) => {
+    if (amount <= 0) return;
+    soloRef.current.creditsEarned += amount;
+    const prev = profileRef.current;
+    const next: GachaProfile = { ...prev, credits: prev.credits + amount };
+    profileRef.current = next;
+    saveGachaProfile(next);
+    onUpdateProfileRef.current(next);
+  }, []);
+
+  const switchWeapon = useCallback((weaponId: WeaponId) => {
+    const prof = profileRef.current;
+    if (!prof.unlockedWeapons.includes(weaponId)) return;
+    const skin = prof.equippedSkins[weaponId] || 'obsidian';
+    const next: GachaProfile = { ...prof, equippedWeapon: weaponId };
+    profileRef.current = next;
+    saveGachaProfile(next);
+    onUpdateProfileRef.current(next);
+    weaponHeatRef.current = Math.max(0, weaponHeatRef.current * 0.45);
+    overheatedRef.current = false;
+    setOverheatedUi(false);
+    engineRef.current?.setWeapon(weaponId, skin);
+    soundEngine.playWeaponSwitch();
+  }, []);
+
   const bootCamera = useCallback(async (targetFacing: CameraFacing) => {
     stopCameraStream(streamRef.current, videoRef.current);
     streamRef.current = null;
@@ -194,9 +282,7 @@ export function ArGameView({
     if (mode !== 'pvp') return;
     const detector = new PersonDetectorService();
     detectorRef.current = detector;
-    detector.init().then((ok) => {
-      setVisionReady(ok);
-    });
+    detector.init().then((ok) => setVisionReady(ok));
     return () => {
       detector.dispose();
       detectorRef.current = null;
@@ -204,7 +290,7 @@ export function ArGameView({
     };
   }, [mode]);
 
-  // Gyroscope setup (with iOS permission check)
+  // Full 360° DeviceOrientation Quaternion listener (alpha, beta, gamma)
   useEffect(() => {
     const devOrient = window.DeviceOrientationEvent as unknown as {
       requestPermission?: () => Promise<'granted' | 'denied'>;
@@ -215,7 +301,7 @@ export function ArGameView({
     }
 
     const onOrient = (e: DeviceOrientationEvent) => {
-      engineRef.current?.applyGyroOrientation(e.alpha, e.beta);
+      engineRef.current?.applyGyroOrientation(e.alpha, e.beta, e.gamma);
     };
     window.addEventListener('deviceorientation', onOrient);
     return () => window.removeEventListener('deviceorientation', onOrient);
@@ -231,7 +317,7 @@ export function ArGameView({
         if (res === 'granted') {
           setGyroNeedsPerm(false);
           window.addEventListener('deviceorientation', (e) => {
-            engineRef.current?.applyGyroOrientation(e.alpha, e.beta);
+            engineRef.current?.applyGyroOrientation(e.alpha, e.beta, e.gamma);
           });
         }
       }
@@ -240,27 +326,22 @@ export function ArGameView({
     }
   };
 
-  // Spawn a wave in Solo Alien Invasion mode
+  // Spawn an ordered non-overlapping wave in Solo Alien Invasion
   const spawnSoloWave = useCallback((waveNum: number) => {
     const engine = engineRef.current;
     if (!engine) return;
     soloRef.current.spawningWave = false;
+    const count = engine.spawnOrderedWave(waveNum);
+    setSoloHostilesCount(count);
     const isBossWave = waveNum % 3 === 0;
-    const drones = Math.min(6, 3 + Math.floor(waveNum * 0.8));
-    const stalkers = waveNum >= 2 ? Math.min(4, Math.floor(waveNum * 0.6)) : 0;
-
-    for (let i = 0; i < drones; i++) engine.spawnAlien('wraith_drone', waveNum);
-    for (let i = 0; i < stalkers; i++) engine.spawnAlien('xenon_stalker', waveNum);
-    if (isBossWave) {
-      engine.spawnAlien('apex_leviathan', waveNum);
-      setWaveBanner(`WAVE ${String(waveNum).padStart(2, '0')} // APEX LEVIATHAN DETECTED`);
-    } else {
-      setWaveBanner(`WAVE ${String(waveNum).padStart(2, '0')} // HOSTILE SIGNATURES LOCKED`);
-    }
-    setTimeout(() => setWaveBanner(null), 2600);
+    setWaveBanner(
+      isBossWave
+        ? `WAVE ${String(waveNum).padStart(2, '0')} // APEX LEVIATHAN`
+        : `WAVE ${String(waveNum).padStart(2, '0')} // ${count} HOSTILES IN FORMATION`
+    );
+    window.setTimeout(() => setWaveBanner(null), 2400);
   }, []);
 
-  // Shield toggle / hold handler
   const setShield = useCallback(
     (active: boolean) => {
       const currEnergy =
@@ -271,33 +352,42 @@ export function ArGameView({
       setShieldActiveUi(want);
       engineRef.current?.setPlayerShield(want, myPalette.hex);
       soundEngine.playShieldActivate(want);
-      if (mode === 'pvp') {
-        onSendShield(want);
-      }
+      if (mode === 'pvp') onSendShield(want);
     },
     [mode, myPalette.hex, myPvpPlayer?.shieldEnergy, onSendShield]
   );
 
-  // Fire primary Rail-Carbine
+  // Fire currently equipped weapon
   const fireBlaster = useCallback(() => {
+    if (showGachaRef.current || showMapRef.current) return;
     if (mode === 'pvp' && myPvpPlayer && !myPvpPlayer.alive) return;
     if (mode === 'solo' && soloRef.current.ended) return;
     if (overheatedRef.current) return;
 
+    const prof = profileRef.current;
+    const wid = prof.equippedWeapon;
+    const spec = WEAPON_CATALOG[wid];
+    const skin = prof.equippedSkins[wid] || 'obsidian';
+    const lv = prof.weaponLevels[wid] || 1;
+    const tracerColor = skin === 'obsidian' ? spec.tracerColor : SKIN_CATALOG[skin].accentHex;
+    const dmgPerHit = computeEffectiveDamage(wid, lv, skin);
+
     const now = performance.now();
-    if (now - lastFireAtRef.current < 135) return;
+    if (now - lastFireAtRef.current < spec.fireIntervalMs) return;
     lastFireAtRef.current = now;
 
     const engine = engineRef.current;
     const hud = hudRef.current;
     if (!engine || !hud) return;
 
-    soundEngine.playBlasterShot(weaponHeatRef.current);
-    hud.addRecoilBloom(11);
-    weaponHeatRef.current = Math.min(1, weaponHeatRef.current + 0.14);
+    soundEngine.playWeaponShot(wid, weaponHeatRef.current);
+    hud.addRecoilBloom(wid === 'pulse_shotgun' || wid === 'omega_lance' ? 18 : 10);
+    weaponHeatRef.current = Math.min(1, weaponHeatRef.current + spec.heatPerShot);
     if (weaponHeatRef.current >= 0.99) {
       overheatedRef.current = true;
-      hud.spawnFloatingText(aimRef.current.x, aimRef.current.y - 30, 'COOLING VENT', '#ffb800', 0.9);
+      setOverheatedUi(true);
+      soundEngine.playOverheatVent();
+      hud.spawnFloatingText(aimRef.current.x, aimRef.current.y - 28, 'COOLING VENT', '#ffb800', 0.9);
     }
 
     const w = window.innerWidth;
@@ -309,32 +399,31 @@ export function ArGameView({
       soloRef.current.shotsFired += 1;
     }
 
-    const visRes = engine.fireBlasterVisual(
+    const visRes = engine.fireEquippedWeapon({
       ndcX,
       ndcY,
-      myPalette.hex,
-      (alien, dmg, isCrit) => {
+      weaponId: wid,
+      damagePerHit: dmgPerHit,
+      colorHex: tracerColor,
+      onAlienHit: (alien, dmg, isCrit, _sx, _sy, isSplash) => {
         if (mode === 'solo') {
-          soloRef.current.shotsHit += 1;
-          soloRef.current.ultCharge = Math.min(100, soloRef.current.ultCharge + 9);
+          if (!isSplash) soloRef.current.shotsHit += 1;
+          soloRef.current.ultCharge = Math.min(100, soloRef.current.ultCharge + (isSplash ? 5 : 8));
           setSoloUlt(Math.round(soloRef.current.ultCharge));
-          const res = engine.damageAlien(alien, dmg, isCrit);
+          const res = engine.damageAlien(alien, dmg, isCrit, spec.shieldMult, Boolean(isSplash));
           soundEngine.playHitConfirm(isCrit);
           hud.triggerHitMarker(res.blocked ? '#00f0ff' : '#ffffff', isCrit);
         }
-      }
-    );
+      },
+    });
 
     if (visRes.hitIncomingId) {
       soundEngine.playExplosion(false);
       hud.spawnFloatingText(aimRef.current.x, aimRef.current.y, 'ORB INTERCEPTED!', '#7df9ff', 1.1);
-      if (mode === 'pvp') {
-        onSendIntercepted(visRes.hitIncomingId);
-      }
+      if (mode === 'pvp') onSendIntercepted(visRes.hitIncomingId);
       return;
     }
 
-    // In PvP mode, check hit against tracked live people or 3D Holo-Bots
     if (mode === 'pvp') {
       const ax = aimRef.current.x;
       const ay = aimRef.current.y;
@@ -351,15 +440,15 @@ export function ArGameView({
         const isCrit = ay <= hitTarget.box.y + hitTarget.box.height * 0.24;
         hud.triggerHitMarker(hitTarget.shieldActive ? '#00f0ff' : '#ffffff', isCrit);
         soundEngine.playHitConfirm(isCrit);
-        onSendAttack('blaster', hitTarget.id, isCrit);
+        onSendAttack(spec.pvpWeaponKind, hitTarget.id, isCrit, 0.7);
       } else {
-        onSendAttack('blaster');
+        onSendAttack(spec.pvpWeaponKind);
       }
     }
-  }, [mode, myPalette.hex, myPvpPlayer, onSendAttack, onSendIntercepted]);
+  }, [mode, myPvpPlayer, onSendAttack, onSendIntercepted]);
 
-  // Begin / release Energy Ball Attack
   const beginEnergyCharge = useCallback(() => {
+    if (showGachaRef.current || showMapRef.current) return;
     if (mode === 'pvp' && myPvpPlayer && !myPvpPlayer.alive) return;
     if (mode === 'solo' && soloRef.current.ended) return;
     const now = performance.now();
@@ -392,17 +481,15 @@ export function ArGameView({
     const ndcX = (aimRef.current.x / w) * 2 - 1;
     const ndcY = -(aimRef.current.y / h) * 2 + 1;
 
-    if (mode === 'solo') {
-      soloRef.current.shotsFired += 1;
-    }
+    if (mode === 'solo') soloRef.current.shotsFired += 1;
 
-    engine.launchEnergyBall(ndcX, ndcY, chargeRatio, myPalette.hex, (alien, dmg, isCrit) => {
+    engine.launchEnergyBall(ndcX, ndcY, chargeRatio, myPalette.hex, (alien, dmg, isCrit, _sx, _sy, isSplash) => {
       if (mode === 'solo') {
         soloRef.current.shotsHit += 1;
         soloRef.current.energyHits += 1;
-        soloRef.current.ultCharge = Math.min(100, soloRef.current.ultCharge + 18);
+        soloRef.current.ultCharge = Math.min(100, soloRef.current.ultCharge + 16);
         setSoloUlt(Math.round(soloRef.current.ultCharge));
-        engine.damageAlien(alien, dmg, isCrit);
+        engine.damageAlien(alien, dmg, isCrit, 1.35, Boolean(isSplash));
         soundEngine.playExplosion(true);
         hud.triggerHitMarker('#00f0ff', true);
       }
@@ -411,7 +498,6 @@ export function ArGameView({
     if (mode === 'pvp') {
       const ax = aimRef.current.x;
       const ay = aimRef.current.y;
-      // Generous plasma orb lock cone around reticle
       let bestTarget: TargetBoxMeta | null = null;
       let bestDist = Infinity;
       for (const t of targetsRef.current) {
@@ -444,7 +530,6 @@ export function ArGameView({
     }
   }, [mode, myPalette.hex, onSendAttack]);
 
-  // EMP Shockwave Nova
   const triggerEmpShockwave = useCallback(() => {
     const engine = engineRef.current;
     const hud = hudRef.current;
@@ -455,9 +540,9 @@ export function ArGameView({
       soloRef.current.ultCharge = 0;
       setSoloUlt(0);
       soundEngine.playShockwave();
-      engine.spawnShockwaveEffect(myColorHexRef.current);
-      hud.spawnFloatingText(window.innerWidth / 2, window.innerHeight * 0.38, 'EMP NOVA PULSE!', '#ffb800', 1.35);
-      engine.applyEmpBlastToAllAliens(90);
+      engine.spawnShockwaveEffect('#ffb800');
+      hud.spawnFloatingText(window.innerWidth / 2, window.innerHeight * 0.34, 'EMP NOVA PULSE!', '#ffb800', 1.3);
+      engine.applyEmpBlastToAllAliens(95);
     } else {
       if (!myPvpPlayer || myPvpPlayer.ultCharge < 100 || !myPvpPlayer.alive) return;
       soundEngine.playShockwave();
@@ -474,21 +559,39 @@ export function ArGameView({
   spawnSoloWaveRef.current = spawnSoloWave;
   const onSoloFinishedRef = useRef(onSoloFinished);
   onSoloFinishedRef.current = onSoloFinished;
+  const awardCreditsRef = useRef(awardCredits);
+  awardCreditsRef.current = awardCredits;
 
-  // Main Three.js + HUD + Vision 60fps loop (mounts once per arena mode)
+  // Main 60fps AR loop
   useEffect(() => {
     if (!webglCanvasRef.current || !hudCanvasRef.current) return;
 
     const engine = new ArThreeEngine(webglCanvasRef.current);
     const hud = new TacticalHudCanvas(hudCanvasRef.current);
+    hud.setBackdropCanvas(backdropCanvasRef.current);
     engineRef.current = engine;
     hudRef.current = hud;
+
+    // Initialize weapon model & skin immediately
+    const initialW = profileRef.current.equippedWeapon;
+    const initialS = profileRef.current.equippedSkins[initialW] || 'obsidian';
+    engine.setWeapon(initialW, initialS, true);
+
+    const measureRadar = () => {
+      if (radarSlotRef.current) {
+        const r = radarSlotRef.current.getBoundingClientRect();
+        if (r.width > 0) {
+          radarRectRef.current = { x: r.left, y: r.top, size: Math.min(r.width, r.height) };
+        }
+      }
+    };
 
     const handleResize = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
       engine.resize(w, h);
       hud.resize(w, h);
+      measureRadar();
       if (!aimRef.current.hasPointer) {
         aimRef.current.x = w / 2;
         aimRef.current.y = h / 2;
@@ -498,28 +601,32 @@ export function ArGameView({
     window.addEventListener('resize', handleResize);
 
     engine.setCallbacks({
-      onAlienDamaged: (_alien, dmg, isCrit, blocked, sx, sy) => {
+      onAlienDamaged: (_alien, dmg, isCrit, blocked, sx, sy, isSplash) => {
         if (blocked) {
-          hud.spawnFloatingText(sx, sy, `SHIELD -${dmg}`, '#00f0ff', 1.0);
+          hud.spawnFloatingText(sx, sy, `SHD -${dmg}`, '#00f0ff', 0.96);
+        } else if (isSplash) {
+          hud.spawnFloatingText(sx, sy, `AOE -${dmg}`, '#ff9f1c', 0.96);
         } else {
           hud.spawnFloatingText(
             sx,
             sy,
             isCrit ? `CRIT -${dmg}` : `-${dmg}`,
             isCrit ? '#ffb800' : '#ff4d6d',
-            isCrit ? 1.25 : 1.0
+            isCrit ? 1.2 : 0.95
           );
         }
       },
       onAlienKilled: (alien, sx, sy) => {
         soundEngine.playExplosion(alien.kind === 'apex_leviathan');
         const pts = alien.kind === 'apex_leviathan' ? 500 : alien.kind === 'xenon_stalker' ? 180 : 100;
+        const cr = alien.kind === 'apex_leviathan' ? 350 : alien.kind === 'xenon_stalker' ? 45 : 25;
         soloRef.current.kills += 1;
         soloRef.current.score += pts;
         soloRef.current.ultCharge = Math.min(100, soloRef.current.ultCharge + 15);
+        awardCreditsRef.current(cr);
         setSoloScore(soloRef.current.score);
         setSoloUlt(Math.round(soloRef.current.ultCharge));
-        hud.spawnFloatingText(sx, sy - 20, `+${pts} ELIMINATED`, '#19ff8c', 1.2);
+        hud.spawnFloatingText(sx, sy - 16, `+${pts} | +${cr} CR`, '#19ff8c', 1.15);
       },
       onEnemyAttack: (payload) => {
         if (mode !== 'solo' || soloRef.current.ended) return;
@@ -531,29 +638,17 @@ export function ArGameView({
           const blocked = Math.round(payload.damage * blockRatio);
           const chip = payload.damage - blocked;
           s.damageBlocked += blocked;
-          s.shieldEnergy = Math.max(0, s.shieldEnergy - (payload.kind === 'energy_ball' ? 32 : 14));
+          s.shieldEnergy = Math.max(0, s.shieldEnergy - (payload.kind === 'energy_ball' ? 30 : 14));
           s.hp = Math.max(0, s.hp - chip);
           s.ultCharge = Math.min(100, s.ultCharge + 12);
           if (s.shieldEnergy <= 0) setShieldRef.current(false);
-          hud.spawnFloatingText(
-            window.innerWidth / 2,
-            window.innerHeight * 0.45,
-            `BLOCKED ${blocked}`,
-            '#7df9ff',
-            1.1
-          );
+          hud.spawnFloatingText(window.innerWidth / 2, window.innerHeight * 0.44, `BLOCKED ${blocked}`, '#7df9ff', 1.05);
         } else {
           soundEngine.playDamageTaken();
           engine.triggerScreenShake(payload.kind === 'energy_ball' ? 0.08 : 0.04);
           damageFlashRef.current = 1.0;
           s.hp = Math.max(0, s.hp - payload.damage);
-          hud.spawnFloatingText(
-            window.innerWidth / 2,
-            window.innerHeight * 0.55,
-            `-${payload.damage} HP`,
-            '#ff2e63',
-            1.2
-          );
+          hud.spawnFloatingText(window.innerWidth / 2, window.innerHeight * 0.56, `-${payload.damage} HP`, '#ff2e63', 1.15);
         }
         setSoloHp(Math.round(s.hp));
         setSoloShieldEnergy(Math.round(s.shieldEnergy));
@@ -569,6 +664,7 @@ export function ArGameView({
             shotsHit: s.shotsHit,
             energyHits: s.energyHits,
             damageBlocked: s.damageBlocked,
+            creditsEarned: s.creditsEarned,
             survivedSec: Math.round((Date.now() - s.startedAt) / 1000),
           });
         }
@@ -583,6 +679,7 @@ export function ArGameView({
     let lastTime = performance.now();
     const startTime = lastTime;
     let lastDetectMs = 0;
+    let lastMapSyncMs = 0;
     let lastChargeUiPct = 0;
 
     const loop = (now: number) => {
@@ -590,21 +687,63 @@ export function ArGameView({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       const elapsed = (now - startTime) / 1000;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      measureRadar();
 
-      // Weapon cooling & continuous fire
-      if (weaponHeatRef.current > 0) {
-        weaponHeatRef.current = Math.max(0, weaponHeatRef.current - dt * (overheatedRef.current ? 0.45 : 0.32));
-        if (overheatedRef.current && weaponHeatRef.current <= 0.15) {
-          overheatedRef.current = false;
+      // Smooth keyboard 360° panning & strafe banking
+      let strafeX = 0;
+      let strafeY = 0;
+      if (!showGachaRef.current && !showMapRef.current) {
+        const keys = keysHeldRef.current;
+        if (keys.has('arrowleft') || keys.has('a')) {
+          engine.addLookDelta(-210 * dt, 0);
+          strafeX -= 1;
+        }
+        if (keys.has('arrowright') || keys.has('d')) {
+          engine.addLookDelta(210 * dt, 0);
+          strafeX += 1;
+        }
+        if (keys.has('arrowup') || keys.has('w')) {
+          engine.addLookDelta(0, -165 * dt);
+          strafeY += 1;
+        }
+        if (keys.has('arrowdown') || keys.has('s')) {
+          engine.addLookDelta(0, 165 * dt);
+          strafeY -= 1;
         }
       }
-      engine.setWeaponHeat(weaponHeatRef.current);
+      engine.setStrafeInput(strafeX, strafeY);
 
-      if (firingHeldRef.current) {
+      // Smooth aim point passed to 3D weapon kinematics so gun physically tracks crosshair!
+      engine.setAimNdc((aimRef.current.x / w) * 2 - 1, -(aimRef.current.y / h) * 2 + 1);
+
+      const curProf = profileRef.current;
+      const curSpec = WEAPON_CATALOG[curProf.equippedWeapon];
+      const curSkin = curProf.equippedSkins[curProf.equippedWeapon] || 'obsidian';
+      const curLv = curProf.weaponLevels[curProf.equippedWeapon] || 1;
+      const coolBase = computeEffectiveCoolRate(curProf.equippedWeapon, curLv);
+      const curAccent =
+        curSkin === 'obsidian' ? curSpec.tracerColor : SKIN_CATALOG[curSkin].accentHex;
+
+      // Weapon cooling & auto-fire
+      if (weaponHeatRef.current > 0) {
+        const rate = overheatedRef.current
+          ? curSpec.overheatCoolRate * (coolBase / curSpec.coolRate)
+          : coolBase;
+        weaponHeatRef.current = Math.max(0, weaponHeatRef.current - dt * rate);
+        if (overheatedRef.current && weaponHeatRef.current <= 0.16) {
+          overheatedRef.current = false;
+          setOverheatedUi(false);
+        }
+      }
+      engine.setWeaponHeat(weaponHeatRef.current, overheatedRef.current);
+
+      if (firingHeldRef.current && !showGachaRef.current && !showMapRef.current) {
         fireBlasterRef.current();
       }
 
-      // Charging Energy Ball update
+      // Charging Energy Ball
       if (chargingRef.current.active) {
         const ratio = Math.min(1, (now - chargingRef.current.startedAt) / 1100);
         chargeRatioRef.current = ratio;
@@ -619,32 +758,35 @@ export function ArGameView({
         lastChargeUiPct = 0;
       }
 
-      // Energy cooldown gauge
       const orbElapsed = now - lastEnergyCastAtRef.current;
       setEnergyCooldownFrac(orbElapsed < 1300 ? 1 - orbElapsed / 1300 : 0);
 
-      // Solo shield energy & wave transitions
-      if (mode === 'solo' && !soloRef.current.ended) {
+      // Solo shield energy & wave clear bonus
+      if (mode === 'solo' && !soloRef.current.ended && !showGachaRef.current) {
         const s = soloRef.current;
         if (shieldActiveRef.current) {
-          s.shieldEnergy = Math.max(0, s.shieldEnergy - dt * 22);
+          s.shieldEnergy = Math.max(0, s.shieldEnergy - dt * 20);
           if (s.shieldEnergy <= 0) setShieldRef.current(false);
         } else {
-          s.shieldEnergy = Math.min(100, s.shieldEnergy + dt * 15);
+          s.shieldEnergy = Math.min(100, s.shieldEnergy + dt * 16);
         }
         setSoloShieldEnergy(Math.round(s.shieldEnergy));
 
-        if (engine.getActiveAliensCount() === 0 && !s.spawningWave) {
+        const aliveCount = engine.getActiveAliensCount();
+        if (aliveCount === 0 && !s.spawningWave) {
           s.spawningWave = true;
+          const bonusCr = 100 + s.wave * 20;
+          awardCreditsRef.current(bonusCr);
+          hud.spawnFloatingText(w / 2, h * 0.25, `WAVE CLEAR +${bonusCr} CR`, '#ffb800', 1.25);
           s.wave += 1;
           setSoloWave(s.wave);
           s.nextWaveTimeout = window.setTimeout(() => {
             if (!soloRef.current.ended) spawnSoloWaveRef.current(s.wave);
-          }, 1500);
+          }, 1450);
         }
       }
 
-      // PvP Holo-Bots sync & MediaPipe live person detection (~24Hz detection throttle)
+      // PvP Holo-Bots & Person detection
       const currentRoom = roomRef.current;
       const myId = myIdRef.current;
       if (mode === 'pvp' && currentRoom) {
@@ -664,7 +806,6 @@ export function ArGameView({
         if (currentRoom.endsAt) {
           setMatchSecondsLeft(Math.max(0, Math.ceil((currentRoom.endsAt - Date.now()) / 1000)));
         }
-
         const myServerPlayer = currentRoom.players.find((p) => p.id === myId);
         if (myServerPlayer && !myServerPlayer.shieldActive && shieldActiveRef.current) {
           shieldActiveRef.current = false;
@@ -672,11 +813,7 @@ export function ArGameView({
           engine.setPlayerShield(false, myColorHexRef.current);
         }
 
-        if (
-          detectorRef.current?.isReady() &&
-          videoRef.current &&
-          now - lastDetectMs >= 42
-        ) {
+        if (detectorRef.current?.isReady() && videoRef.current && now - lastDetectMs >= 42) {
           lastDetectMs = now;
           const opps = currentRoom.players.filter(
             (p) =>
@@ -686,8 +823,8 @@ export function ArGameView({
           const people = detectorRef.current.detectFrame(
             videoRef.current,
             now,
-            window.innerWidth,
-            window.innerHeight,
+            w,
+            h,
             facingRef.current === 'user',
             opps
           );
@@ -707,6 +844,8 @@ export function ArGameView({
       engine.update(dt, elapsed);
 
       const projectedEntities = engine.getProjectedEntities();
+      const incomingBlips = engine.getIncomingRadarBlips();
+      const cameraYaw = engine.getCameraYaw();
       const targets = hud.buildTargets({
         trackedPeople: trackedPeopleRef.current,
         roomPlayers: currentRoom?.players || [],
@@ -723,23 +862,36 @@ export function ArGameView({
       hud.render({
         dt,
         elapsed,
-        width: window.innerWidth,
-        height: window.innerHeight,
+        width: w,
+        height: h,
         simulatedCamera: simCameraRef.current,
         aimX: aimRef.current.x,
         aimY: aimRef.current.y,
         weaponHeat: weaponHeatRef.current,
+        overheated: overheatedRef.current,
         energyCharge: chargingRef.current.active ? chargeRatioRef.current : 0,
         shieldEnergy: curShieldEnergy,
         shieldActive: shieldActiveRef.current,
+        weaponSpec: curSpec,
+        accentHex: curAccent,
         targets,
         projectedEntities,
+        incomingBlips,
+        cameraYaw,
+        radarRect: radarRectRef.current,
         damageFlash: damageFlashRef.current,
         incomingWarning: Date.now() < incomingWarnUntilRef.current,
       });
 
-      if (isRecRef.current) {
-        setRecSec(hud.getRecordingElapsedSec());
+      // Throttled UI sync for Hostile Order List, Heat Bar, and Sector Map (~10Hz)
+      if (now - lastMapSyncMs > 100) {
+        lastMapSyncMs = now;
+        setSoloHostilesCount(projectedEntities.filter((e) => e.kind === 'alien').length);
+        setLiveEntities(projectedEntities);
+        setLiveIncomingBlips(incomingBlips);
+        setLiveCameraYaw(cameraYaw);
+        setHeatPct(Math.round(weaponHeatRef.current * 100));
+        if (isRecRef.current) setRecSec(hud.getRecordingElapsedSec());
       }
     };
 
@@ -754,7 +906,7 @@ export function ArGameView({
     };
   }, [mode]);
 
-  // React to incoming PvP Hit events, Energy Ball attacks, & Shockwaves
+  // PvP hit, incoming orb, and shockwave events
   useEffect(() => {
     if (!latestHitEvent || mode !== 'pvp') return;
     const myId = myPlayerId;
@@ -771,31 +923,25 @@ export function ArGameView({
         soundEngine.playDamageTaken();
         damageFlashRef.current = 1.0;
         engine.triggerScreenShake(latestHitEvent.weapon === 'energy_ball' ? 0.08 : 0.04);
-        hud.spawnFloatingText(
-          window.innerWidth / 2,
-          window.innerHeight * 0.56,
-          `-${latestHitEvent.damage} HP`,
-          '#ff2e63',
-          1.25
-        );
+        hud.spawnFloatingText(window.innerWidth / 2, window.innerHeight * 0.56, `-${latestHitEvent.damage} HP`, '#ff2e63', 1.2);
       }
     } else if (latestHitEvent.attackerId === myId) {
       const targetBox = targetsRef.current.find((t) => t.id === latestHitEvent.targetId);
       const tx = targetBox ? targetBox.box.x + targetBox.box.width / 2 : aimRef.current.x;
-      const ty = targetBox ? targetBox.box.y + 20 : aimRef.current.y - 20;
+      const ty = targetBox ? targetBox.box.y + 18 : aimRef.current.y - 18;
       if (latestHitEvent.blocked) {
         soundEngine.playShieldDeflect();
         hud.spawnFloatingText(tx, ty, 'SHIELD BLOCKED!', '#00f0ff', 1.05);
       } else if (latestHitEvent.eliminated) {
         soundEngine.playExplosion(true);
-        hud.spawnFloatingText(tx, ty, `ELIMINATED +100`, '#19ff8c', 1.3);
+        hud.spawnFloatingText(tx, ty, `ELIMINATED +100`, '#19ff8c', 1.25);
       } else {
         hud.spawnFloatingText(
           tx,
           ty,
           latestHitEvent.isCrit ? `CRIT -${latestHitEvent.damage}` : `-${latestHitEvent.damage}`,
           latestHitEvent.isCrit ? '#ffb800' : '#ff4d6d',
-          latestHitEvent.isCrit ? 1.25 : 1.05
+          latestHitEvent.isCrit ? 1.2 : 1.0
         );
       }
     }
@@ -827,27 +973,31 @@ export function ArGameView({
     engine.spawnShockwaveEffect(pal.hex);
   }, [latestShockwave, mode]);
 
-  // Desktop keyboard controls (Q/Shift = Shield, E = Energy Ball, F = EMP, Space = Fire)
+  // Keyboard shortcuts: 1-5 weapons, M map, G gacha, WASD/Arrows pan, Q shield, E orb, F EMP, Space fire
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (k === 'arrowleft' || k === 'a') {
-        engineRef.current?.addLookDelta(-28, 0);
-        return;
-      }
-      if (k === 'arrowright' || k === 'd') {
-        engineRef.current?.addLookDelta(28, 0);
-        return;
-      }
-      if (k === 'arrowup' || k === 'w') {
-        engineRef.current?.addLookDelta(0, -24);
-        return;
-      }
-      if (k === 'arrowdown' || k === 's') {
-        engineRef.current?.addLookDelta(0, 24);
-        return;
-      }
+      keysHeldRef.current.add(k);
       if (e.repeat) return;
+
+      if (k === 'm') {
+        setShowMap((prev) => !prev);
+        return;
+      }
+      if (k === 'g' && mode === 'solo') {
+        setShowGacha((prev) => !prev);
+        return;
+      }
+      if (k === 'escape') {
+        setShowGacha(false);
+        setShowMap(false);
+        return;
+      }
+      if (['1', '2', '3', '4', '5'].includes(k)) {
+        const wid = WEAPON_ORDER[Number(k) - 1];
+        if (wid) switchWeapon(wid);
+        return;
+      }
       if (k === 'q' || k === 'shift') setShield(true);
       if (k === 'e') beginEnergyCharge();
       if (k === 'f') triggerEmpShockwave();
@@ -859,19 +1009,30 @@ export function ArGameView({
     };
     const onKeyUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
+      keysHeldRef.current.delete(k);
       if (k === 'q' || k === 'shift') setShield(false);
       if (k === 'e') releaseEnergyCharge();
       if (k === ' ') firingHeldRef.current = false;
     };
+    const onWheel = (e: WheelEvent) => {
+      if (showGachaRef.current || showMapRef.current) return;
+      const unlocked = profileRef.current.unlockedWeapons;
+      if (unlocked.length <= 1) return;
+      const curIdx = unlocked.indexOf(profileRef.current.equippedWeapon);
+      const nextIdx = (curIdx + (e.deltaY > 0 ? 1 : -1) + unlocked.length) % unlocked.length;
+      switchWeapon(unlocked[nextIdx]);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('wheel', onWheel, { passive: true });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('wheel', onWheel);
     };
-  }, [beginEnergyCharge, fireBlaster, releaseEnergyCharge, setShield, triggerEmpShockwave]);
+  }, [beginEnergyCharge, fireBlaster, mode, releaseEnergyCharge, setShield, switchWeapon, triggerEmpShockwave]);
 
-  // Pointer aim & drag-look across battlefield
+  // Pointer aim & smooth 360° drag-panning
   const dragRef = useRef<{ active: boolean; lastX: number; lastY: number; moved: boolean }>({
     active: false,
     lastX: 0,
@@ -961,6 +1122,8 @@ export function ArGameView({
       ? Math.max(1, Math.ceil((myPvpPlayer.respawnAt - Date.now()) / 1000))
       : 0;
 
+  const sortedHostiles = [...liveEntities].sort((a, b) => a.distance - b.distance).slice(0, 5);
+
   return (
     <div
       className="ar-viewport"
@@ -976,23 +1139,25 @@ export function ArGameView({
         muted
         style={{ transform: facing === 'user' ? 'scaleX(-1)' : 'none', opacity: simCamera ? 0 : 1 }}
       />
+      <canvas ref={backdropCanvasRef} className="ar-backdrop" style={{ opacity: simCamera ? 1 : 0 }} />
       <canvas ref={webglCanvasRef} className="ar-webgl" />
       <canvas ref={hudCanvasRef} className="ar-hud-canvas" />
 
-      <div className="ar-ui-layer" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: 12 }}>
-        {/* TOP HUD BAR */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-          {/* Left Operator Vitals */}
-          <div className="glass-panel" style={{ padding: '10px 14px', minWidth: 205 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <span className="font-display" style={{ fontSize: '0.72rem', fontWeight: 700, color: myPalette.hex }}>
-                {playerName.toUpperCase()}
+      {/* STRICT 3x3 ORDERED PERIMETER HUD GRID — CENTER ALWAYS CLEAR! */}
+      <div className="ar-ui-grid">
+        {/* 1. TOP EDGE BAR (3 rigid columns, zero wrapping) */}
+        <header className="hud-top-bar">
+          {/* Top-Left: Vitals & Credits */}
+          <div className="glass-panel hud-top-left">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
+              <span className="font-display" style={{ fontSize: '0.62rem', fontWeight: 700, color: myPalette.hex }}>
+                {playerName.toUpperCase().slice(0, 11)}
               </span>
-              <span className="font-display" style={{ fontSize: '0.76rem', fontWeight: 800 }}>
-                {Math.round(hp)} / {maxHp} HP
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: '0.64rem', color: '#ffb800', fontWeight: 700 }}>
+                <Coins size={11} /> {gachaProfile.credits}
               </span>
             </div>
-            <div style={{ width: '100%', height: 8, background: 'rgba(255,255,255,0.12)', marginBottom: 6 }}>
+            <div style={{ width: '100%', height: 6, background: 'rgba(255,255,255,0.12)', marginBottom: 4 }}>
               <div
                 style={{
                   width: `${Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100))}%`,
@@ -1002,166 +1167,139 @@ export function ArGameView({
                 }}
               />
             </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: '#8bd8ff', marginBottom: 3 }}>
-              <span>AEGIS SHIELD</span>
-              <span>{Math.round(shieldEnergy)}%</span>
-            </div>
-            <div style={{ width: '100%', height: 5, background: 'rgba(255,255,255,0.1)' }}>
-              <div
-                style={{
-                  width: `${Math.max(0, Math.min(100, shieldEnergy))}%`,
-                  height: '100%',
-                  background: '#00f0ff',
-                  transition: 'width 0.1s linear',
-                }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ flex: 1, height: 4, background: 'rgba(255,255,255,0.1)' }}>
+                <div
+                  style={{
+                    width: `${Math.max(0, Math.min(100, shieldEnergy))}%`,
+                    height: '100%',
+                    background: '#00f0ff',
+                    transition: 'width 0.1s linear',
+                  }}
+                />
+              </div>
+              <span className="font-display" style={{ fontSize: '0.56rem', color: '#9cdbff' }}>
+                {Math.round(hp)}HP
+              </span>
             </div>
           </div>
 
-          {/* Center Match / Wave Telemetry */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-            <div className="glass-panel" style={{ padding: '7px 16px', display: 'flex', alignItems: 'center', gap: 16 }}>
-              {mode === 'solo' ? (
-                <>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>WAVE</div>
-                    <div className="font-display" style={{ fontSize: '1rem', fontWeight: 800, color: '#00f0ff' }}>
-                      {String(soloWave).padStart(2, '0')}
-                    </div>
+          {/* Top-Center: Compact Single-Row Telemetry */}
+          <div className="glass-panel hud-top-center">
+            {mode === 'solo' ? (
+              <>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.52rem', color: 'var(--text-muted)' }}>WAVE</div>
+                  <div className="font-display" style={{ fontSize: '0.88rem', fontWeight: 800, color: '#00f0ff' }}>
+                    {String(soloWave).padStart(2, '0')}
                   </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>SCORE</div>
-                    <div className="font-display" style={{ fontSize: '1rem', fontWeight: 800 }}>
-                      {soloScore}
-                    </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.52rem', color: 'var(--text-muted)' }}>ALIENS</div>
+                  <div className="font-display" style={{ fontSize: '0.88rem', fontWeight: 800, color: soloHostilesCount > 0 ? '#ff4d6d' : '#19ff8c' }}>
+                    {String(soloHostilesCount).padStart(2, '0')}
                   </div>
-                </>
-              ) : (
-                <>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>ROOM {room?.code}</div>
-                    <div className="font-display" style={{ fontSize: '1rem', fontWeight: 800, color: '#00f0ff' }}>
-                      {Math.floor(matchSecondsLeft / 60)}:{String(matchSecondsLeft % 60).padStart(2, '0')}
-                    </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.52rem', color: 'var(--text-muted)' }}>SCORE</div>
+                  <div className="font-display" style={{ fontSize: '0.88rem', fontWeight: 800 }}>
+                    {soloScore}
                   </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>KILLS</div>
-                    <div className="font-display" style={{ fontSize: '1rem', fontWeight: 800, color: '#19ff8c' }}>
-                      {myPvpPlayer?.kills ?? 0}
-                    </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.52rem', color: 'var(--text-muted)' }}>ROOM {room?.code}</div>
+                  <div className="font-display" style={{ fontSize: '0.88rem', fontWeight: 800, color: '#00f0ff' }}>
+                    {Math.floor(matchSecondsLeft / 60)}:{String(matchSecondsLeft % 60).padStart(2, '0')}
                   </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>VISION AI</div>
-                    <div className="font-display" style={{ fontSize: '0.78rem', fontWeight: 700, color: visionReady ? '#19ff8c' : '#ffb800' }}>
-                      {visionReady ? 'LOCKED' : 'BOOT'}
-                    </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.52rem', color: 'var(--text-muted)' }}>KILLS</div>
+                  <div className="font-display" style={{ fontSize: '0.88rem', fontWeight: 800, color: '#19ff8c' }}>
+                    {myPvpPlayer?.kills ?? 0}
                   </div>
-                </>
-              )}
-            </div>
-
-            {camNotice && (
-              <div className="glass-panel" style={{ padding: '4px 10px', fontSize: '0.72rem', color: '#ffd480' }}>
-                {camNotice}
-              </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '0.52rem', color: 'var(--text-muted)' }}>AI</div>
+                  <div className="font-display" style={{ fontSize: '0.72rem', fontWeight: 700, color: visionReady ? '#19ff8c' : '#ffb800' }}>
+                    {visionReady ? 'LOCK' : 'BOOT'}
+                  </div>
+                </div>
+              </>
             )}
-
-            {waveBanner && (
-              <div
-                className="font-display"
-                style={{
-                  padding: '6px 16px',
-                  background: 'rgba(0, 240, 255, 0.16)',
-                  border: '1px solid rgba(0, 240, 255, 0.5)',
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                  letterSpacing: '0.1em',
-                }}
-              >
-                {waveBanner}
-              </div>
-            )}
-
-            {killFeed.slice(0, 3).map((item) => (
-              <div
-                key={item.id}
-                className="glass-panel"
-                style={{ padding: '3px 10px', fontSize: '0.72rem', display: 'flex', gap: 6 }}
-              >
-                <span style={{ color: PLAYER_PALETTE[item.attackerColor].hex, fontWeight: 700 }}>
-                  {item.attackerName}
-                </span>
-                <span style={{ color: 'var(--text-muted)' }}>[{item.weapon.toUpperCase()}]</span>
-                <span style={{ color: PLAYER_PALETTE[item.targetColor].hex, fontWeight: 700 }}>
-                  {item.targetName}
-                </span>
-              </div>
-            ))}
           </div>
 
-          {/* Right Quick Actions & Battle Recorder */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 }}>
+          {/* Top-Right: Exact Ordered Action Rail */}
+          <div className="hud-top-right">
+            {mode === 'solo' && (
+              <button
+                type="button"
+                className="btn-tactical btn-amber hud-rail-btn"
+                onClick={() => setShowGacha(true)}
+                title="Open Gacha Supply Drops & Armory [G]"
+              >
+                <PackageOpen size={13} />
+                <span className="hud-rail-label">DROPS</span>
+              </button>
+            )}
             <button
               type="button"
-              className={`btn-tactical ${isRec ? 'btn-crimson' : 'btn-ghost'}`}
-              style={{ padding: '8px 11px', fontSize: '0.72rem' }}
-              onClick={toggleRecording}
-              title="Record AR Battle Video"
+              className="btn-tactical btn-ghost hud-rail-btn"
+              onClick={() => setShowMap(true)}
+              title="Open Live 360° Sector Map [M]"
             >
-              {isRec ? <span className="rec-dot" /> : <Radio size={14} />}
-              {isRec ? `REC ${recSec}s` : 'REC'}
+              <Radar size={13} color="#00f0ff" />
+              <span className="hud-rail-label">MAP</span>
             </button>
-
+            <button
+              type="button"
+              className={`btn-tactical hud-rail-btn ${isRec ? 'btn-crimson' : 'btn-ghost'}`}
+              onClick={toggleRecording}
+              title="Record AR Battle"
+            >
+              {isRec ? <span className="rec-dot" /> : <Radio size={13} />}
+              {isRec ? `${recSec}s` : null}
+            </button>
             {clipUrl && !isRec && (
               <a
                 href={clipUrl}
                 download={`aether-strike-${Date.now()}.webm`}
-                className="btn-tactical"
-                style={{ padding: '8px 11px', fontSize: '0.72rem', textDecoration: 'none' }}
+                className="btn-tactical hud-rail-btn"
+                style={{ textDecoration: 'none' }}
+                title="Save Recorded Clip"
               >
-                <Download size={14} /> SAVE CLIP
+                <Download size={13} />
               </a>
             )}
-
             {gyroNeedsPerm && (
-              <button
-                type="button"
-                className="btn-tactical"
-                style={{ padding: '8px 11px', fontSize: '0.72rem' }}
-                onClick={requestIosGyro}
-              >
-                <Compass size={14} /> GYRO
+              <button type="button" className="btn-tactical hud-rail-btn" onClick={requestIosGyro} title="Enable 360° Gyro Tracking">
+                <Compass size={13} />
               </button>
             )}
-
             <button
               type="button"
-              className="btn-tactical btn-ghost"
-              style={{ padding: '8px 10px' }}
+              className="btn-tactical btn-ghost hud-rail-btn"
               onClick={() => void bootCamera(facing === 'environment' ? 'user' : 'environment')}
               title="Switch Camera"
             >
-              <Camera size={15} />
+              <Camera size={13} />
             </button>
-
             <button
               type="button"
-              className="btn-tactical btn-ghost"
-              style={{ padding: '8px 10px' }}
+              className="btn-tactical btn-ghost hud-rail-btn"
               onClick={() => {
                 engineRef.current?.resetLook();
                 aimRef.current = { x: window.innerWidth / 2, y: window.innerHeight / 2, hasPointer: false };
               }}
-              title="Recenter Aim"
+              title="Recenter 360° View"
             >
-              <Crosshair size={15} />
+              <Crosshair size={13} />
             </button>
-
             <button
               type="button"
-              className="btn-tactical btn-ghost"
-              style={{ padding: '8px 10px' }}
+              className="btn-tactical btn-ghost hud-rail-btn"
               onClick={() => {
                 const next = !muted;
                 setMuted(next);
@@ -1169,39 +1307,155 @@ export function ArGameView({
               }}
               title="Mute / Unmute"
             >
-              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
             </button>
-
-            <button
-              type="button"
-              className="btn-tactical btn-crimson"
-              style={{ padding: '8px 10px' }}
-              onClick={onExit}
-              title="Exit Arena"
-            >
-              <LogOut size={15} />
+            <button type="button" className="btn-tactical btn-crimson hud-rail-btn" onClick={onExit} title="Exit Arena">
+              <LogOut size={13} />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Center Respawn Overlay if Eliminated in PvP */}
-        {isEliminated && (
-          <div style={{ alignSelf: 'center', textAlign: 'center' }} className="glass-panel chamfer-card">
-            <div style={{ padding: '22px 34px' }}>
-              <div className="font-display" style={{ fontSize: '1.25rem', fontWeight: 900, color: '#ff2e63', marginBottom: 6 }}>
-                SYSTEM CRITICAL // ELIMINATED
-              </div>
-              <div style={{ color: '#c4d4ea', fontSize: '0.95rem' }}>
-                REDEPLOYING IN <strong className="font-display">{respawnLeft}s</strong>
+        {/* 2. LEFT RAIL: Exact Live Radar Slot + Ordered Hostile Tracker */}
+        <aside className="hud-left-rail">
+          <button
+            ref={radarSlotRef}
+            type="button"
+            className="hud-radar-hitbox"
+            onClick={() => setShowMap(true)}
+            title="Live Alien Map — Click to expand [M]"
+          />
+          <button
+            type="button"
+            className="hud-radar-caption"
+            onClick={() => setShowMap(true)}
+            title="Open Live 360° Sector Map [M]"
+          >
+            LIVE MAP [M]
+          </button>
+
+          {mode === 'solo' && (
+            <div className="hud-hostile-list">
+              {sortedHostiles.map((h) => {
+                const deg = Math.round((h.bearingRad * 180) / Math.PI);
+                return (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className="hud-hostile-row"
+                    onClick={() => engineRef.current?.focusEntity(h.id)}
+                    title="Click to smoothly face this alien"
+                  >
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: h.colorHex,
+                      }}
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {h.isBoss ? 'BOSS' : h.alienKind === 'xenon_stalker' ? 'VANG' : 'DRONE'} {Math.abs(deg)}°{deg >= 0 ? 'R' : 'L'}
+                    </span>
+                    <span className="font-display" style={{ fontSize: '0.58rem', color: '#9cdbff' }}>
+                      {Math.round(h.distance)}m
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {camNotice && (
+            <div style={{ fontSize: '0.58rem', color: '#ffd98e', background: 'rgba(6,12,24,0.75)', padding: '3px 6px', border: '1px solid rgba(255,184,0,0.28)', width: 136 }}>
+              HOLO ARENA ACTIVE
+            </div>
+          )}
+        </aside>
+
+        {/* 3. CENTER ARENA — 100% CLEAR FOR ENEMY SIGHTLINES! */}
+        <main className="hud-center-clear">
+          {waveBanner && (
+            <div
+              className="font-display"
+              style={{
+                padding: '4px 14px',
+                background: 'rgba(4, 14, 26, 0.86)',
+                border: '1px solid rgba(0, 240, 255, 0.45)',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                letterSpacing: '0.1em',
+                color: '#dff8ff',
+              }}
+            >
+              {waveBanner}
+            </div>
+          )}
+
+          {isEliminated && (
+            <div style={{ marginTop: 'auto', marginBottom: 'auto', textAlign: 'center' }} className="glass-panel chamfer-card">
+              <div style={{ padding: '20px 30px' }}>
+                <div className="font-display" style={{ fontSize: '1.15rem', fontWeight: 900, color: '#ff2e63', marginBottom: 6 }}>
+                  ELIMINATED
+                </div>
+                <div style={{ color: '#c4d4ea', fontSize: '0.9rem' }}>
+                  REDEPLOYING IN <strong className="font-display">{respawnLeft}s</strong>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </main>
 
-        {/* BOTTOM COMBAT RIG */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12 }}>
-          {/* Left Thumb Zone: Defensive Shield + EMP Pulse */}
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
+        {/* 4. RIGHT RAIL: Active Weapon Card + Slim Kill Feed */}
+        <aside className="hud-right-rail">
+          <div className="glass-panel hud-weapon-card" style={{ borderLeftColor: activeAccentHex }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="font-display" style={{ fontSize: '0.58rem', color: RARITY_META[activeWeaponSpec.baseRarity].hex }}>
+                {RARITY_META[activeWeaponSpec.baseRarity].label}
+              </span>
+              <span className="font-display" style={{ fontSize: '0.58rem', color: '#8ab4d8' }}>
+                LV.{activeWeaponLevel}
+              </span>
+            </div>
+            <div className="font-display" style={{ fontSize: '0.7rem', fontWeight: 800, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {activeWeaponSpec.code} {activeWeaponSpec.shortName}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.6rem', color: 'var(--text-muted)', marginTop: 2 }}>
+              <span>DMG {activeWeaponDmg}{activeWeaponSpec.pellets > 1 ? `×${activeWeaponSpec.pellets}` : ''}</span>
+              <span style={{ color: overheatedUi ? '#ffb800' : '#9cdbff' }}>
+                {overheatedUi ? 'VENT' : `${heatPct}%`}
+              </span>
+            </div>
+            <div style={{ width: '100%', height: 4, background: 'rgba(255,255,255,0.1)', marginTop: 3 }}>
+              <div
+                style={{
+                  width: `${Math.min(100, heatPct)}%`,
+                  height: '100%',
+                  background: overheatedUi || heatPct > 78 ? '#ff2e63' : heatPct > 45 ? '#ffb800' : activeAccentHex,
+                  transition: 'width 0.08s linear',
+                }}
+              />
+            </div>
+          </div>
+
+          {killFeed.slice(0, 3).map((item) => (
+            <div
+              key={item.id}
+              className="glass-panel"
+              style={{ padding: '3px 7px', fontSize: '0.62rem', display: 'flex', justifyContent: 'space-between', gap: 4 }}
+            >
+              <span style={{ color: PLAYER_PALETTE[item.attackerColor].hex, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {item.attackerName}
+              </span>
+              <span style={{ color: PLAYER_PALETTE[item.targetColor].hex, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {item.targetName}
+              </span>
+            </div>
+          ))}
+        </aside>
+
+        {/* 5. BOTTOM EDGE BAR: Left Controls | Ordered 5-Slot Weapon Dock | Right Fire Controls */}
+        <footer className="hud-bottom-bar">
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
             <button
               type="button"
               className={`combat-pad-btn combat-pad-shield ${shieldActiveUi ? 'active' : ''}`}
@@ -1211,12 +1465,11 @@ export function ArGameView({
                 setShield(!shieldActiveRef.current);
               }}
             >
-              <Shield size={24} color={shieldActiveUi ? '#ffffff' : '#00f0ff'} />
-              <span className="font-display" style={{ fontSize: '0.58rem', fontWeight: 700 }}>
-                {shieldActiveUi ? 'SHIELD ON' : 'SHIELD [Q]'}
+              <Shield size={20} color={shieldActiveUi ? '#ffffff' : '#00f0ff'} />
+              <span className="font-display" style={{ fontSize: '0.52rem', fontWeight: 700 }}>
+                {shieldActiveUi ? 'ON' : 'SHIELD [Q]'}
               </span>
             </button>
-
             <button
               type="button"
               className={`combat-pad-btn combat-pad-emp ${ultCharge >= 100 ? 'ready' : ''}`}
@@ -1227,41 +1480,71 @@ export function ArGameView({
               }}
               style={{ opacity: ultCharge >= 100 ? 1 : 0.55 }}
             >
-              <Zap size={20} color="#ffb800" />
-              <span className="font-display" style={{ fontSize: '0.56rem', fontWeight: 700 }}>
+              <Zap size={18} color="#ffb800" />
+              <span className="font-display" style={{ fontSize: '0.52rem', fontWeight: 700 }}>
                 {ultCharge >= 100 ? 'EMP [F]' : `${Math.round(ultCharge)}%`}
               </span>
             </button>
           </div>
 
-          {/* Bottom-Center: Live Person Track Tag Reassign Pills (3+ player helper) + Desktop Controls Hint */}
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
             {mode === 'pvp' && detectedTrackInfo.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
                 {detectedTrackInfo.map((info) => (
                   <button
                     key={info.trackId}
                     type="button"
                     className="btn-tactical btn-ghost"
-                    style={{ padding: '4px 10px', fontSize: '0.68rem' }}
+                    style={{ padding: '2px 7px', fontSize: '0.6rem' }}
                     onClick={() => cycleTrackAssignment(info.trackId, info.assignedPlayerId)}
-                    title="Tap to swap friend identity on this live person track"
                   >
                     TAG: {info.assignedName} ↻
                   </button>
                 ))}
               </div>
             )}
-            <div
-              className="glass-panel"
-              style={{ padding: '4px 12px', fontSize: '0.72rem', color: 'var(--text-muted)', letterSpacing: '0.04em' }}
-            >
-              L-CLICK/TAP: FIRE • R-CLICK/HOLD E: ENERGY ORB • Q/SHIFT: SHIELD • DRAG: PAN 360°
+
+            {/* Exact Ordered Weapon Loadout Dock [1]..[5] */}
+            <div className="hud-weapon-dock">
+              {WEAPON_ORDER.map((wid) => {
+                const spec = WEAPON_CATALOG[wid];
+                const meta = RARITY_META[spec.baseRarity];
+                const unlocked = gachaProfile.unlockedWeapons.includes(wid);
+                const selected = activeWeaponId === wid;
+                return (
+                  <button
+                    key={wid}
+                    type="button"
+                    disabled={!unlocked}
+                    className={`weapon-slot-btn ${selected ? 'active' : ''}`}
+                    style={{
+                      borderColor: selected ? meta.hex : 'rgba(255,255,255,0.14)',
+                      boxShadow: selected ? `0 0 12px ${meta.glow}` : 'none',
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      switchWeapon(wid);
+                    }}
+                    title={unlocked ? `${spec.name} [${spec.slot}]` : 'Unlock via Supply Drops [G]'}
+                  >
+                    <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.52rem', color: meta.hex }}>
+                      <span className="font-display">[{spec.slot}]</span>
+                      {unlocked ? (
+                        <span style={{ width: 5, height: 5, borderRadius: '50%', background: meta.hex }} />
+                      ) : (
+                        <Lock size={8} color="#8b9bb4" />
+                      )}
+                    </div>
+                    <div className="font-display" style={{ fontSize: '0.58rem', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                      {spec.shortName}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Right Thumb Zone: Energy Ball Attack + Rapid Rail-Carbine */}
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10 }}>
             <button
               type="button"
               className="combat-pad-btn combat-pad-orb"
@@ -1279,12 +1562,11 @@ export function ArGameView({
               }}
               style={{ opacity: energyCooldownFrac > 0 ? 0.52 : 1 }}
             >
-              <Sparkles size={22} color="#7df9ff" />
-              <span className="font-display" style={{ fontSize: '0.56rem', fontWeight: 700 }}>
+              <Sparkles size={19} color="#7df9ff" />
+              <span className="font-display" style={{ fontSize: '0.52rem', fontWeight: 700 }}>
                 {chargePct > 0 ? `${chargePct}%` : 'ORB [E]'}
               </span>
             </button>
-
             <button
               type="button"
               className="combat-pad-btn combat-pad-fire"
@@ -1302,14 +1584,46 @@ export function ArGameView({
                 firingHeldRef.current = false;
               }}
             >
-              <Flame size={28} color="#ff4d6d" />
-              <span className="font-display" style={{ fontSize: '0.64rem', fontWeight: 800 }}>
+              <Flame size={24} color="#ff4d6d" />
+              <span className="font-display" style={{ fontSize: '0.58rem', fontWeight: 800 }}>
                 FIRE
               </span>
             </button>
           </div>
-        </div>
+        </footer>
       </div>
+
+      {/* Expandable Interactive 360° Live Sector Map */}
+      {showMap && (
+        <TacticalSectorMap
+          entities={liveEntities}
+          incomingBlips={liveIncomingBlips}
+          cameraYaw={liveCameraYaw}
+          onFocusEntity={(id) => engineRef.current?.focusEntity(id)}
+          onClose={() => setShowMap(false)}
+        />
+      )}
+
+      {/* Mid-run Gacha & Armory Modal (pauses solo combat automatically) */}
+      {showGacha && (
+        <GachaModal
+          profile={gachaProfile}
+          onUpdateProfile={(next) => {
+            profileRef.current = next;
+            onUpdateGachaProfile(next);
+          }}
+          onEquipWeapon={(wid) => {
+            const skin = profileRef.current.equippedSkins[wid] || 'obsidian';
+            engineRef.current?.setWeapon(wid, skin);
+          }}
+          onEquipSkin={(wid, sid: SkinId) => {
+            if (wid === profileRef.current.equippedWeapon) {
+              engineRef.current?.applyWeaponSkin(sid);
+            }
+          }}
+          onClose={() => setShowGacha(false)}
+        />
+      )}
     </div>
   );
 }
