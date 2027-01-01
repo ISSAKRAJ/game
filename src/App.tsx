@@ -11,10 +11,12 @@ import type {
 } from '../shared/protocol';
 import { multiplayerClient } from './net/multiplayerClient';
 import { soundEngine } from './audio/soundEngine';
+import { loadGachaProfile, saveGachaProfile, type GachaProfile } from './game/arsenal';
 import { HomeScreen } from './components/HomeScreen';
 import { LobbyModal } from './components/LobbyModal';
 import { ArGameView, type SoloMatchResult } from './components/ArGameView';
 import { MatchSummary } from './components/MatchSummary';
+import { GachaModal } from './components/GachaModal';
 
 type ScreenMode = 'home' | 'solo_ar' | 'solo_summary' | 'pvp_lobby' | 'pvp_ar' | 'pvp_summary';
 
@@ -27,6 +29,16 @@ export default function App() {
   const [initialRoomCode, setInitialRoomCode] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Persistent Gacha Armory & Weapon profile
+  const [gachaProfile, setGachaProfile] = useState<GachaProfile>(() => loadGachaProfile());
+  const [gachaModalOpen, setGachaModalOpen] = useState(false);
+  const [gachaInitialTab, setGachaInitialTab] = useState<'drops' | 'arsenal'>('drops');
+
+  const handleUpdateGacha = useCallback((next: GachaProfile) => {
+    setGachaProfile(next);
+    saveGachaProfile(next);
+  }, []);
 
   // Multiplayer room state
   const [room, setRoom] = useState<RoomState | null>(null);
@@ -52,9 +64,7 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('room');
-    if (code) {
-      setInitialRoomCode(code.toUpperCase());
-    }
+    if (code) setInitialRoomCode(code.toUpperCase());
   }, []);
 
   useEffect(() => {
@@ -94,6 +104,7 @@ export default function App() {
     setErrorMsg(null);
     setSoloResult(null);
     setRecordedClipUrl(null);
+    setGachaModalOpen(false);
     setScreen('solo_ar');
   };
 
@@ -185,6 +196,8 @@ export default function App() {
         mode={screen === 'solo_ar' ? 'solo' : 'pvp'}
         playerName={playerName}
         playerColor={playerColor}
+        gachaProfile={gachaProfile}
+        onUpdateGachaProfile={handleUpdateGacha}
         room={screen === 'pvp_ar' ? room : null}
         myPlayerId={myPlayerId}
         latestHitEvent={latestHit}
@@ -212,42 +225,72 @@ export default function App() {
 
   if (screen === 'solo_summary' || (screen === 'pvp_summary' && room)) {
     return (
-      <MatchSummary
-        mode={screen === 'solo_summary' ? 'solo' : 'pvp'}
-        soloResult={soloResult}
-        room={screen === 'pvp_summary' ? room : null}
-        myPlayerId={myPlayerId}
-        recordedClipUrl={recordedClipUrl}
-        onRematch={() => {
-          if (screen === 'solo_summary') {
-            handleStartSolo();
-          } else {
-            void multiplayerClient.send({ type: 'rematch' });
-          }
-        }}
-        onReturnHome={() => {
-          if (screen === 'pvp_summary') {
-            handleLeaveRoom();
-          } else {
-            setScreen('home');
-          }
-        }}
-      />
+      <>
+        <MatchSummary
+          mode={screen === 'solo_summary' ? 'solo' : 'pvp'}
+          soloResult={soloResult}
+          room={screen === 'pvp_summary' ? room : null}
+          myPlayerId={myPlayerId}
+          recordedClipUrl={recordedClipUrl}
+          onOpenGacha={() => {
+            setGachaInitialTab('drops');
+            setGachaModalOpen(true);
+          }}
+          onRematch={() => {
+            if (screen === 'solo_summary') {
+              handleStartSolo();
+            } else {
+              void multiplayerClient.send({ type: 'rematch' });
+            }
+          }}
+          onReturnHome={() => {
+            if (screen === 'pvp_summary') {
+              handleLeaveRoom();
+            } else {
+              setScreen('home');
+            }
+          }}
+        />
+        {gachaModalOpen && (
+          <GachaModal
+            profile={gachaProfile}
+            initialTab={gachaInitialTab}
+            onUpdateProfile={handleUpdateGacha}
+            onClose={() => setGachaModalOpen(false)}
+          />
+        )}
+      </>
     );
   }
 
   return (
-    <HomeScreen
-      playerName={playerName}
-      playerColor={playerColor}
-      initialRoomCode={initialRoomCode}
-      onNameChange={setPlayerName}
-      onColorChange={setPlayerColor}
-      onStartSolo={handleStartSolo}
-      onCreateRoom={handleCreateRoom}
-      onJoinRoom={handleJoinRoom}
-      errorMsg={errorMsg}
-      busy={busy}
-    />
+    <>
+      <HomeScreen
+        playerName={playerName}
+        playerColor={playerColor}
+        initialRoomCode={initialRoomCode}
+        gachaProfile={gachaProfile}
+        onOpenGacha={(tab) => {
+          soundEngine.unlock();
+          setGachaInitialTab(tab);
+          setGachaModalOpen(true);
+        }}
+        onNameChange={setPlayerName}
+        onColorChange={setPlayerColor}
+        onStartSolo={handleStartSolo}
+        onCreateRoom={handleCreateRoom}
+        onJoinRoom={handleJoinRoom}
+        errorMsg={errorMsg}
+        busy={busy}
+      />
+      {gachaModalOpen && (
+        <GachaModal
+          profile={gachaProfile}
+          initialTab={gachaInitialTab}
+          onUpdateProfile={handleUpdateGacha}
+          onClose={() => setGachaModalOpen(false)}
+        />
+      )}
+    </>
   );
 }

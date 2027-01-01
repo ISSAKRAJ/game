@@ -131,6 +131,202 @@ class TacticalSoundEngine {
     }
   }
 
+  playWeaponShot(weaponId: 'rail_carbine' | 'pulse_shotgun' | 'vortex_smg' | 'omega_lance' | 'solar_nova', heatRatio = 0) {
+    if (weaponId === 'rail_carbine') {
+      this.playBlasterShot(heatRatio);
+      return;
+    }
+    this.unlock();
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+
+    if (weaponId === 'pulse_shotgun') {
+      // Heavy booming scatterblast
+      const sub = this.ctx.createOscillator();
+      const sGain = this.ctx.createGain();
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(145, t);
+      sub.frequency.exponentialRampToValueAtTime(30, t + 0.22);
+      sGain.gain.setValueAtTime(0.62, t);
+      sGain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      sub.connect(sGain);
+      this.route(sGain, true);
+      sub.start(t);
+      sub.stop(t + 0.25);
+
+      if (this.noiseBuffer) {
+        const n = this.ctx.createBufferSource();
+        n.buffer = this.noiseBuffer;
+        const f = this.ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.setValueAtTime(980, t);
+        f.Q.value = 0.65;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.45, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+        n.connect(f);
+        f.connect(g);
+        this.route(g, true);
+        n.start(t);
+        n.stop(t + 0.2);
+      }
+      return;
+    }
+
+    if (weaponId === 'vortex_smg') {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(960 + heatRatio * 480 + (Math.random() - 0.5) * 90, t);
+      osc.frequency.exponentialRampToValueAtTime(220, t + 0.055);
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      osc.connect(gain);
+      this.route(gain);
+      osc.start(t);
+      osc.stop(t + 0.065);
+      return;
+    }
+
+    if (weaponId === 'omega_lance') {
+      // Piercing sniper rail crack
+      const sub = this.ctx.createOscillator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sawtooth';
+      sub.frequency.setValueAtTime(220, t);
+      sub.frequency.exponentialRampToValueAtTime(36, t + 0.34);
+      sg.gain.setValueAtTime(0.48, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      sub.connect(sg);
+      this.route(sg, true);
+      sub.start(t);
+      sub.stop(t + 0.38);
+
+      const crack = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      crack.type = 'square';
+      crack.frequency.setValueAtTime(2400, t);
+      crack.frequency.exponentialRampToValueAtTime(160, t + 0.26);
+      cg.gain.setValueAtTime(0.26, t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      crack.connect(cg);
+      this.route(cg, true);
+      crack.start(t);
+      crack.stop(t + 0.3);
+      return;
+    }
+
+    // solar_nova: resonant plasma mortar thump
+    const thump = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(280, t);
+    thump.frequency.exponentialRampToValueAtTime(48, t + 0.3);
+    tg.gain.setValueAtTime(0.56, t);
+    tg.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+    thump.connect(tg);
+    this.route(tg, true);
+    thump.start(t);
+    thump.stop(t + 0.34);
+
+    const whoosh = this.ctx.createOscillator();
+    const wg = this.ctx.createGain();
+    whoosh.type = 'sawtooth';
+    whoosh.frequency.setValueAtTime(640, t);
+    whoosh.frequency.exponentialRampToValueAtTime(135, t + 0.25);
+    wg.gain.setValueAtTime(0.2, t);
+    wg.gain.exponentialRampToValueAtTime(0.001, t + 0.27);
+    whoosh.connect(wg);
+    this.route(wg, true);
+    whoosh.start(t);
+    whoosh.stop(t + 0.28);
+  }
+
+  playWeaponSwitch() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    [420, 690].forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t + idx * 0.045);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.18, t + idx * 0.045 + 0.05);
+      g.gain.setValueAtTime(0.14, t + idx * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.06);
+      osc.connect(g);
+      this.route(g);
+      osc.start(t + idx * 0.045);
+      osc.stop(t + idx * 0.045 + 0.07);
+    });
+  }
+
+  playOverheatVent() {
+    this.unlock();
+    if (!this.ctx || this.muted || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.setValueAtTime(2200, t);
+    f.frequency.exponentialRampToValueAtTime(900, t + 0.42);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.24, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    n.connect(f);
+    f.connect(g);
+    this.route(g, true);
+    n.start(t);
+    n.stop(t + 0.46);
+  }
+
+  playGachaSpin() {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, t);
+    osc.frequency.exponentialRampToValueAtTime(880, t + 0.5);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+    osc.connect(g);
+    this.route(g, true);
+    osc.start(t);
+    osc.stop(t + 0.54);
+  }
+
+  playGachaReveal(rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'mythic') {
+    this.unlock();
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const chords: Record<typeof rarity, number[]> = {
+      common: [392, 494],
+      rare: [440, 554, 659],
+      epic: [523, 659, 784, 987],
+      legendary: [523, 659, 784, 1046, 1318],
+      mythic: [587, 740, 880, 1174, 1480, 1760],
+    };
+    const notes = chords[rarity];
+    notes.forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = rarity === 'mythic' || rarity === 'legendary' ? 'triangle' : 'sine';
+      const st = t + idx * 0.045;
+      osc.frequency.setValueAtTime(f, st);
+      g.gain.setValueAtTime(0.18, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.42);
+      osc.connect(g);
+      this.route(g, true);
+      osc.start(st);
+      osc.stop(st + 0.44);
+    });
+  }
+
   playHitConfirm(isCrit = false) {
     this.unlock();
     if (!this.ctx || this.muted) return;
